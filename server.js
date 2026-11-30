@@ -45,6 +45,7 @@ const API_ROUTES = {
     '/api/telegram': path.join(ROOT_DIR, 'api', 'telegram.js'),
     '/api/cron': path.join(ROOT_DIR, 'api', 'cron.js'),
     '/api/stats': path.join(ROOT_DIR, 'api', 'stats.js'),
+    '/api/analytics/events': path.join(ROOT_DIR, 'api', 'analytics', 'events.js'),
     '/api/quizzes': path.join(ROOT_DIR, 'api', 'quizzes.js')
 };
 

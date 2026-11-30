@@ -20,6 +20,9 @@
         try {
             const anonId = getAnonId();
             const payload = JSON.stringify({
+                event_id: window.crypto && window.crypto.randomUUID
+                    ? window.crypto.randomUUID()
+                    : 'evt_' + Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2),
                 anonId: anonId,
                 type: type,
                 calcType: calcType,
@@ -28,8 +31,9 @@
 
             if (navigator.sendBeacon) {
                 const blob = new Blob([payload], { type: 'application/json' });
-                navigator.sendBeacon('/api/stats', blob);
-            } else if (window.fetch) {
+                if (navigator.sendBeacon('/api/stats', blob)) return;
+            }
+            if (window.fetch) {
                 fetch('/api/stats', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

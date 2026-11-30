@@ -4,6 +4,29 @@
 // with an in-memory fallback when neither is configured.
 
 const crypto = require('node:crypto');
+const { BoundedSet } = require('../_lib/util.js');
+
+const EVENT_DEDUP_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
+const RETENTION_TTL_SEC = 90 * 24 * 60 * 60;  // 90 days
+
+const INGEST_WEB_EVENT_LUA = `
+if redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then
+  redis.call('SADD', KEYS[2], ARGV[2])
+  redis.call('EXPIRE', KEYS[2], ARGV[3])
+  redis.call('SADD', KEYS[3], ARGV[2])
+  redis.call('EXPIRE', KEYS[3], ARGV[3])
+  redis.call('SADD', KEYS[4], ARGV[2])
+  if ARGV[4] == 'calc' then
+    redis.call('INCR', KEYS[5])
+    redis.call('INCR', KEYS[6])
+    redis.call('EXPIRE', KEYS[6], ARGV[3])
+    redis.call('INCR', KEYS[7])
+    redis.call('INCR', KEYS[8])
+  end
+  return 1
+end
+return 0
+`.trim();
 
 // In-memory fallback for local development / testing when KV is not configured
 const memoryStore = {
@@ -11,6 +34,7 @@ const memoryStore = {
     dauBot: new Map(),
     dauWeb: new Map(),
     usersAll: new Set(),
+    seenEvents: new BoundedSet(10000),
     calcsTotal: 0,
     calcsToday: new Map(), // dateStr -> count
     calcsByType: {
@@ -302,6 +326,69 @@ async function recordCalculation({ calcType = 'total', platform = 'bot' }) {
 }
 
 /**
+ * Atomically deduplicate and persist a relayed web analytics event.
+ * Uses a single Redis Lua EVAL when a KV backend is configured so dedup and
+ * metric increments succeed or fail together; falls back to memoryStore only
+ * when no KV backend is configured (local dev / tests).
+ */
+async function ingestWebEvent({ event_id: eventId, anonId, type = 'visit', calcType }) {
+    if (!eventId || !anonId) return { ok: false, duplicate: false };
+    const cleanId = String(anonId).slice(0, 32);
+    const today = getTodayDateStr();
+    const mappedType = ['total', 'gpa', 'cumulative', 'attendance', 'target'].includes(calcType)
+        ? calcType
+        : 'other';
+
+    const backend = getKvBackend();
+    if (backend) {
+        const res = await kvCommand([
+            'EVAL',
+            INGEST_WEB_EVENT_LUA,
+            '8',
+            `gm:evt:${eventId}`,
+            `gm:dau:${today}`,
+            `gm:dau:web:${today}`,
+            'gm:users:all',
+            'gm:calcs:total',
+            `gm:calcs:${today}`,
+            `gm:calcs:type:${mappedType}`,
+            'gm:calcs:platform:web',
+            String(EVENT_DEDUP_TTL_SEC),
+            cleanId,
+            String(RETENTION_TTL_SEC),
+            type === 'calc' ? 'calc' : 'visit'
+        ], 3000);
+
+        if (res === null) {
+            return { ok: false, duplicate: false };
+        }
+        return { ok: true, duplicate: Number(res) === 0 };
+    }
+
+    // In-memory fallback (when no KV backend is configured)
+    if (memoryStore.seenEvents.has(eventId)) {
+        return { ok: true, duplicate: true };
+    }
+    memoryStore.seenEvents.add(eventId);
+
+    if (!memoryStore.dau.has(today)) memoryStore.dau.set(today, new Set());
+    memoryStore.dau.get(today).add(cleanId);
+    if (!memoryStore.dauWeb.has(today)) memoryStore.dauWeb.set(today, new Set());
+    memoryStore.dauWeb.get(today).add(cleanId);
+    memoryStore.usersAll.add(cleanId);
+
+    if (type === 'calc') {
+        memoryStore.calcsTotal++;
+        memoryStore.calcsToday.set(today, (memoryStore.calcsToday.get(today) || 0) + 1);
+        if (memoryStore.calcsByType[mappedType] !== undefined) {
+            memoryStore.calcsByType[mappedType]++;
+        }
+    }
+
+    return { ok: true, duplicate: false };
+}
+
+/**
  * Get aggregated analytics metrics
  */
 async function getStatsSummary() {
@@ -454,6 +541,7 @@ module.exports = {
     getTodayDateStr,
     recordVisit,
     recordCalculation,
+    ingestWebEvent,
     getStatsSummary,
     formatStatsTelegram,
     kvCommand,

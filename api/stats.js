@@ -1,4 +1,5 @@
 const statsEngine = require('./stats/engine.js');
+const { normalizeEvent, relayEvent } = require('./_lib/analytics-relay.js');
 const { safeCompare, isProduction, BoundedMap } = require('./_lib/util.js');
 
 const statsIpRateLimit = new BoundedMap(10000);
@@ -61,8 +62,14 @@ module.exports = async function handler(req, res) {
     try {
         let body = req.body || {};
         if (typeof body === 'string') {
-            try { body = JSON.parse(body); } catch { /* Ignore malformed string */ }
+            try { body = JSON.parse(body); } catch { return res.status(400).json({ ok: false, error: 'Invalid JSON' }); }
         }
+
+        const event = normalizeEvent(body);
+        if (!event) return res.status(400).json({ ok: false, error: 'Invalid analytics event' });
+        // Relay mode has exactly one destination; never silently count locally
+        // when the shared backend is unavailable.
+        if (await relayEvent(event)) return res.status(200).json({ ok: true });
 
         const anonId = typeof body.anonId === 'string' ? body.anonId.trim().slice(0, 32) : null;
         const type = body.type || 'visit';
@@ -78,8 +85,8 @@ module.exports = async function handler(req, res) {
 
         return res.status(200).json({ ok: true });
     } catch (err) {
-        console.warn('API /api/stats warning:', err.message);
-        return res.status(200).json({ ok: true, fallback: true });
+        console.warn('API /api/stats: analytics delivery failed');
+        return res.status(502).json({ ok: false, error: 'Analytics delivery failed' });
     }
 };
 
