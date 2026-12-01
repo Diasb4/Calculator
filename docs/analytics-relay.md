@@ -38,8 +38,9 @@ double-counting. If Redis is unavailable, it returns `503`.
 
 On the VPS, set `ANALYTICS_INGEST_TOKEN` in `.env` (same value as Vercel's
 `ANALYTICS_BACKEND_TOKEN`) and leave `ANALYTICS_BACKEND_URL` /
-`ANALYTICS_BACKEND_TOKEN` unset. Expose the VPS container's `127.0.0.1:3000`
-behind an HTTPS reverse proxy (Caddy, Nginx, or Cloudflare Tunnel).
+`ANALYTICS_BACKEND_TOKEN` unset. Publish the container's port `3000` on localhost
+via `docker-compose.override.yml` (e.g. `127.0.0.1:3010:3000`) and proxy it behind
+an HTTPS reverse proxy (Caddy, Nginx, or Cloudflare Tunnel).
 
 New browser events include an ID. Repeated submissions of the same payload retain
 that ID. Older clients without an ID receive a generated ID at the relay; separate
@@ -49,4 +50,4 @@ the VPS stored the event. Delivery failures return 502 instead of fake success.
 
 `anonId` identifies browser storage, not a physical person or Telegram account.
 No audience linking, historical migration, or metric calculation changes are made
-by this relay. The same implementation is included in `landing/api` and `landing/js`.
+by this relay.
