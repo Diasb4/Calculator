@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { normalizeFinancialFields } = require('./financial.js');
 
 // Only allow the documented event fields across the server boundary.
 function normalizeEvent(body) {
@@ -6,11 +7,13 @@ function normalizeEvent(body) {
     const anonId = typeof body.anonId === 'string' ? body.anonId.trim() : '';
     const type = body.type || 'visit';
     const calcType = typeof body.calcType === 'string' ? body.calcType.trim().toLowerCase() : undefined;
-    if (!/^[a-zA-Z0-9_-]{3,32}$/.test(anonId) || !['visit', 'calc'].includes(type)) return null;
-    if (type === 'calc' && !['total', 'gpa', 'cumulative', 'attendance', 'target', 'tracker'].includes(calcType)) return null;
+    if (!/^[a-zA-Z0-9_-]{3,32}$/.test(anonId) || !['visit', 'calc', 'fin'].includes(type)) return null;
+    if (type === 'calc' && !['total', 'gpa', 'cumulative', 'attendance', 'target', 'tracker', 'tracker_lms_sync'].includes(calcType)) return null;
     if (body.event_id !== undefined && (typeof body.event_id !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(body.event_id))) return null;
+    const financial = type === 'fin' ? normalizeFinancialFields(body) : null;
+    if (type === 'fin' && !financial) return null;
     return { event_id: body.event_id || randomUUID(), anonId, type,
-        ...(type === 'calc' ? { calcType } : {}), platform: 'web' };
+        ...(type === 'calc' ? { calcType } : {}), ...(financial || {}), platform: 'web' };
 }
 
 async function relayEvent(event) {

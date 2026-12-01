@@ -1,4 +1,5 @@
 // api/bot/lms_grades.js
+const { safeErrorLabel } = require('../_lib/util.js');
 // Модуль прямого парсинга журнала оценок Moodle LMS (lms.astanait.edu.kz)
 // Извлекает актуальные баллы Register Midterm, Register Endterm и Register Final по всем курсам студента.
 
@@ -178,7 +179,10 @@ async function fetchMoodleStudentGrades(moodleSession) {
         return { ok: false, error: 'MoodleSession cookie не указана' };
     }
 
-    const cleanSession = moodleSession.trim().replace(/^MoodleSession=/i, '');
+    const cleanSession = moodleSession.trim().replace(/^MoodleSession\s*[:=]\s*/i, '').replace(/^["']+|["']+$/g, '').trim();
+    if (!/^[a-zA-Z0-9_\-]{16,128}$/.test(cleanSession)) {
+        return { ok: false, error: 'Некорректный формат сессии MoodleSession' };
+    }
     const cookieHeader = `MoodleSession=${cleanSession}`;
 
     try {
@@ -244,7 +248,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
                 const userHtml = await userRes.text();
                 return parseCourseUserGrades(userHtml, course.name);
             } catch (err) {
-                console.warn(`Ошибка парсинга курса ${course.id}:`, err.message);
+                console.warn(`Ошибка парсинга курса ${course.id}:`, safeErrorLabel(err));
                 return null;
             }
         };
@@ -264,7 +268,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
     } catch (err) {
         return {
             ok: false,
-            error: `Сетевая ошибка при обращении к LMS: ${err.message}`
+            error: 'Сетевая ошибка при обращении к LMS. Попробуйте позже.'
         };
     }
 }

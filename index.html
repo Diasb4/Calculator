@@ -15,12 +15,7 @@
     <link rel="stylesheet" href="style/navbarResponsive.css">
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
-    <script>
-        window.dataLayer = window.dataLayer || [];
-        function gtag() { dataLayer.push(arguments); }
-        gtag('js', new Date());
-        gtag('config', 'G-4DVBKX599T');
-    </script>
+<script src="js/ga-init.js"></script>
 </head>
 
 <body>
@@ -48,6 +43,11 @@
         </a>
         <h1 data-translate="main_title">GradeMaster</h1>
         <p class="subtitle" data-translate="main_description">Выберите тип калькулятора</p>
+        <a href="main/Support.html" class="support-strip" aria-label="Поддержать GradeMaster">
+            <span class="support-strip-icon" aria-hidden="true">☕</span>
+            <span class="support-strip-text" data-translate="support_banner_text">GradeMaster бесплатен для всех — поддержать проект</span>
+            <span class="support-strip-arrow" aria-hidden="true">→</span>
+        </a>
 
         <div class="calculator-options">
             <div class="option-card featured">
@@ -62,7 +62,7 @@
                     <li data-translate="feature_manual">• Ручной ввод всех параметров</li>
                     <li data-translate="feature_all_subjects">• Подходит для любых предметов</li>
                 </ul>
-                <button onclick="trackNavigation('Итоговая оценка'); window.location.href='main/TotalCalculator.html'">
+                <button data-page="main/TotalCalculator.html" data-navigation="Итоговая оценка">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -80,7 +80,7 @@
                     <li data-translate="feature_tracker_odds">• Мгновенный шанс на стипендию</li>
                     <li data-translate="feature_tracker_autosave">• Автосохранение предметов</li>
                 </ul>
-                <button onclick="trackNavigation('Трекер предметов'); window.location.href='main/ScholarshipTracker.html'">
+                <button data-page="main/ScholarshipTracker.html" data-navigation="Трекер предметов">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -98,7 +98,7 @@
                     <li data-translate="feature_manual">• Ручной ввод всех параметров</li>
                     <li data-translate="feature_all_subjects">• Подходит для любых предметов</li>
                 </ul>
-                <button onclick="trackNavigation('Итоговый GPA'); window.location.href='main/CalculatorGPA.html'">
+                <button data-page="main/CalculatorGPA.html" data-navigation="Итоговый GPA">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -117,7 +117,7 @@
                     <li data-translate="feature_preset_weights">• Предустановленные веса</li>
                 </ul>
                 <button
-                    onclick="trackNavigation('Предметные шаблоны'); window.location.href='main/templated_calculator.html'">
+                    data-page="main/templated_calculator.html" data-navigation="Предметные шаблоны">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -136,7 +136,7 @@
                     <li data-translate="feature_cumulative3">• Точность до двух знаков</li>
                 </ul>
                 <button
-                    onclick="trackNavigation('Средний GPA за триместры'); window.location.href='main/CumulativeGPA.html'">
+                    data-page="main/CumulativeGPA.html" data-navigation="Средний GPA за триместры">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -155,7 +155,7 @@
                     <li data-translate="feature_clear_method">• Понятный метод подсчета</li>
                 </ul>
                 <button
-                    onclick="trackNavigation('Посещаемость'); window.location.href='main/AttendanceCalculator.html'">
+                    data-page="main/AttendanceCalculator.html" data-navigation="Посещаемость">
                     <p data-translate="go_button">Перейти</p>
                     <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
@@ -166,44 +166,17 @@
     <footer>
         <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
-        <div class="easter-egg" onclick="trackEasterEgg(); revealSecret()" title="ssshhh..."></div>
+        <div class="easter-egg" data-action="reveal-secret" title="ssshhh..."></div>
     </footer>
 
     <!-- Встроенный скрипт для отслеживания событий -->
-    <script>
-        // Функции для отслеживания в Google Analytics
-        function trackNavigation(page) {
-            if (typeof gtag !== 'undefined') {
-                gtag('event', 'navigation', {
-                    'event_category': 'navigation',
-                    'event_label': page,
-                    'value': 1
-                });
-            }
-            if (window.__gmLog && typeof window.__gmLog.event === 'function') {
-                window.__gmLog.event('navigation', { page: String(page || '') });
-            }
-        }
-
-        // Функция для отслеживания пасхалок
-        function trackEasterEgg() {
-            if (typeof gtag !== 'undefined') {
-                gtag('event', 'easter_egg', {
-                    'event_category': 'engagement',
-                    'event_label': 'main_page_secret',
-                    'value': 1
-                });
-            }
-            if (window.__gmLog && typeof window.__gmLog.event === 'function') {
-                window.__gmLog.event('easter_egg', { label: 'main_page_secret' });
-            }
-        }
-    </script>
+<script src="js/navigation.js"></script>
 
     <script src="js/language.js"></script>
     <script src="js/localization.js"></script>
     <script src="js/main.js"></script>
     <script src="js/analytics.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
 </body>
 
 </html>

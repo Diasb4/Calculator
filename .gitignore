@@ -10,3 +10,12 @@ backup_kv*.json
 kv_dump*.json
 import/
 *.rdb
+*.aof
+appendonlydir/
+backups/
+local_kv.json
+.deploy*
+/docs/
+/scripts/
+/.redis/
+*.gmbak

@@ -16,14 +16,29 @@ function getBotToken() {
     return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 }
 
+/** A bounded diagnostic label; upstream exception text may contain credentials. */
+function safeErrorLabel(error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'timeout';
+    if (error?.name === 'SyntaxError') return 'invalid_input';
+    if (Number.isInteger(error?.code) && error.code >= 100 && error.code <= 599) return `upstream_${error.code}`;
+    if (['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'SSRF_DESTINATION_BLOCKED', 'RESPONSE_TOO_LARGE'].includes(error?.code)) return error.code;
+    return 'request_failed';
+}
+
 /** Admin chat ids, read from the environment on every call. */
 function getAdminChatIds() {
     const raw = (process.env.ADMIN_CHAT_ID || process.env.TELEGRAM_CHAT_ID || '').trim();
     return raw ? raw.split(/[,\s;]+/).map(s => s.trim()).filter(Boolean) : [];
 }
 
+const GAUHAR_CHAT_ID = '1365231049';
+
+function isGauhar(chatId) {
+    return String(chatId ?? '').trim() === GAUHAR_CHAT_ID;
+}
+
 function isProduction() {
-    return process.env.NODE_ENV === 'production';
+    return process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 }
 
 function esc(str) {
@@ -71,13 +86,18 @@ class BoundedSet extends Set {
 const SEALED_PREFIX = 'enc:v1:';
 const GCM_TAG_BYTES = 16;
 
+function getRawEncryptionKey() {
+    return (process.env.SESSION_ENC_KEY || '').trim();
+}
+
 function hasEncryptionKey() {
-    return Boolean(process.env.SESSION_ENC_KEY);
+    return Boolean(getRawEncryptionKey());
 }
 
 function getEncryptionKey() {
-    if (!hasEncryptionKey()) return null;
-    const key = Buffer.from(process.env.SESSION_ENC_KEY, 'base64');
+    const raw = getRawEncryptionKey();
+    if (!raw) return null;
+    const key = Buffer.from(raw, 'base64');
     if (key.length !== 32) {
         throw new Error('SESSION_ENC_KEY must be 32 bytes base64');
     }
@@ -88,10 +108,19 @@ function isSealed(value) {
     return typeof value === 'string' && value.startsWith(SEALED_PREFIX);
 }
 
-/** Encrypts `plain` when SESSION_ENC_KEY is set; returns it unchanged otherwise (dev, tests). */
+function hashCacheKey(secret) {
+    return crypto.createHash('sha256').update(String(secret ?? '')).digest('hex');
+}
+
+/** Encrypts `plain` when SESSION_ENC_KEY is set; fails closed in production when missing. */
 function sealSecret(plain) {
     const key = getEncryptionKey();
-    if (!key) return plain;
+    if (!key) {
+        if (isProduction()) {
+            throw new Error('SESSION_ENC_KEY is required in production');
+        }
+        return plain;
+    }
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES });
     const ciphertext = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
@@ -119,9 +148,12 @@ function openSecret(stored) {
 }
 
 module.exports = {
+    safeErrorLabel,
     safeCompare,
     getBotToken,
     getAdminChatIds,
+    GAUHAR_CHAT_ID,
+    isGauhar,
     isProduction,
     esc,
     BoundedMap,
@@ -129,5 +161,6 @@ module.exports = {
     sealSecret,
     openSecret,
     isSealed,
-    hasEncryptionKey
+    hasEncryptionKey,
+    hashCacheKey
 };

@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Audit known dependency vulnerabilities
+        run: npm audit --audit-level=moderate
+      - run: npm run check
+      - name: Check shell syntax
+        run: |
+          shopt -s nullglob
+          for file in .github/scripts/*.sh scripts/*.sh tests/*.sh; do bash -n "$file" || exit; done
+      - run: npm test
+      - name: Verify financial telemetry isolation against a disposable Redis
+        run: npm run test:financial:redis
+      - name: Verify Redis ACL, replay storage and disaster recovery against fresh containers
+        run: npm run test:security:redis
+      - name: Verify deployment and rollback without a live server
+        run: npm run test:deploy
+      - name: Validate Compose without production secrets
+        run: |
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose --env-file .env.example config --quiet
+      - name: Build production image without starting the bot
+        run: docker build --pull -t grademaster-bot:ci .
+      - name: Check image isolation and HTTP health without credentials
+        run: bash .github/scripts/check-image.sh grademaster-bot:ci
+      - name: Exercise deployment and rollback in an isolated Docker fixture
+        run: npm run test:deploy:docker
+
+  security-secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Audit every available Git revision without exposing secret values
+        run: python3 .github/scripts/scan-secrets.py
+
+  security-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/requirements-qa.txt
+      - name: Install only hashed QA tool wheels
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements-qa.txt
+      - name: Audit the locked Python dependency graph
+        run: pip-audit --require-hashes --disable-pip -r .github/requirements-qa.txt

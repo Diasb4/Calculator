@@ -1,6 +1,6 @@
 # 🎓 GradeMaster
 
-[![Node.js](https://img.shields.io/badge/node-%3E%3D20.0.0-blue.svg)](package.json)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-blue.svg)](package.json)
 [![Platform](https://img.shields.io/badge/platform-Web%20%7C%20PWA%20%7C%20Telegram-orange.svg)](#)
 [![Telegram Bot](https://img.shields.io/badge/telegram-%40aitugrademaster__bot-blue?logo=telegram)](https://t.me/aitugrademaster_bot)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](#)
@@ -39,7 +39,7 @@
 - **3 режима отображения:** *Стандартный*, *Серьёзный* и *Злой (Evil Mode)* с ироничными студенческими комментариями.
 - **Stateless URL-Sharing:** возможность поделиться своим расчётом через URL (параметры сжаты в безопасный URL-safe Base64, данные не хранятся на сервере).
 
-### 🎓 2. Мультипредметный трекер стипендии (`ScholarshipTracker.html`)
+### 🎓 2. Мультипредметный трекер стипендии (`ScholarshipTracker.html`, логика — `js/tracker.js`)
 
 - **Комплексный мониторинг триместра:** ввод РегМида и РегЭнда сразу по всем дисциплинам семестра (4–7 предметов).
 - **Математический расчёт шансов на стипендию:**
@@ -53,7 +53,7 @@
 ### 📊 3. Калькулятор GPA триместра (`CalculatorGPA.html`)
 
 - Подсчёт средневзвешенного GPA за семестр/триместр по кредитам предметов (ECTS).
-- Поддержка ввода как числовых баллов (0–100%), так и буквенных оценок (`A`, `A-`, `B+`, `B`, `B-`, `C+`, `C`, `C-`, `D+`, `D`, `FX`, `F`).
+- Веб-калькулятор принимает только числовые баллы (0–100%); ввод в виде букв (`A`, `B+`, `FX`, `F` и т. д.) доступен в команде бота `/gpa`.
 - Автоматический перевод в 4.00-балльную американскую шкалу и шкалу ECTS.
 
 ### 📈 3. Кумулятивный GPA за несколько триместров (`CumulativeGPA.html`)
@@ -92,7 +92,7 @@
 
 ## 🤖 Telegram-бот (`@aitugrademaster_bot`)
 
-Бот написан на Node.js и развёрнут на Serverless-инфраструктуре Vercel. Является полноценным персональным академическим ассистентом.
+Бот написан на Node.js и работает на VPS в Docker (long polling + фоновый cron). Является полноценным персональным академическим ассистентом.
 
 ### ⚡ Быстрые команды
 
@@ -147,7 +147,7 @@
 | **Файнал (Экзамен)** | $\ge 50.00$ баллов | Если $< 25$ — **Летник (F)** без права пересдачи |
 | **Пересдача (FX)** | $\text{Final} \in [25, 49]$ при $\text{Total} \ge 50$ | Студенту предоставляется одна попытка пересдачи экзамена (Retake) |
 | **Итоговый балл (Total)** | $\ge 50.00$ баллов | Если $\text{Total} < 50.00$ — **Летник (F)** |
-| **Обычная стипендия** | $\text{Total} \ge 70.00$ баллов | По всем предметам семестра должно быть $\ge 70$ (оценки A, A-, B+, B, B-) |
+| **Обычная стипендия** | $\text{Total} \ge 70.00$ баллов | По всем предметам семестра должно быть $\ge 70$ (оценки от A до C+) |
 | **Повышенная стипендия** | $\text{Total} \ge 90.00$ баллов | Все оценки только отличные (A, A-) |
 | **Лимит пропусков** | $\le 30\%$ от общего числа занятий | При превышении $30\%$ — недопуск к экзамену независимо от баллов |
 
@@ -171,7 +171,7 @@ flowchart TD
         BotHandler["api/bot/index.js\n(Telegram Webhook)"]
         CronHandler["api/cron.js\n(Автоматические алерты)"]
         FeedbackHandler["api/telegram.js\n(Обратная связь с сайта)"]
-        StatsHandler["api/stats/index.js\n(Анонимная аналитика)"]
+        StatsHandler["api/stats.js\n(Анонимная аналитика)"]
     end
 
     subgraph Storage["Хранилище данных"]
@@ -213,10 +213,11 @@ flowchart TD
 
 1. **SSRF-защита (Server-Side Request Forgery):**
    - Строгий allowlist: внешние запросы календаря разрешены **только** на официальный домен `lms.astanait.edu.kz`.
-   - Любые сторонние хосты, URL с учётными данными (`user:pass@host`), нестандартные порты и локальные адреса немедленно блокируются до выполнения `fetch`.
+   - Запрещены сторонние хосты, credentials и нестандартные порты. Для календаря разрешён только `/calendar/export_execute.php`; DNS проверяется при соединении, приватные/специальные IPv4/IPv6 и redirect отклоняются, ответ ограничен 2 MiB.
 2. **Аутентификация вебхуков и служебных эндпоинтов:**
    - Вебхук Telegram проверяет секретный токен через заголовок `X-Telegram-Bot-Api-Secret-Token`. Запросы без валидного секрета отсекаются со статусом `401 Unauthorized`.
-   - В production без `TELEGRAM_SECRET_TOKEN` вебхук, а без `CRON_SECRET` — `/api/cron` и `GET /api/stats` отвечают `503`, а не работают без защиты. В режиме long polling вебхук отключён (`403`).
+   - Во всех средах без `TELEGRAM_SECRET_TOKEN` вебхук, а без `CRON_SECRET` — `/api/cron`, `/api/quizzes` и `GET /api/stats` отвечают `503`. В режиме long polling вебхук отключён (`403`).
+   - Повторные Telegram update_id отклоняются через Redis. Cron/setup HTTP дополнительно требуют HMAC с `ADMIN_SIGNING_KEY`, timestamp и одноразовым nonce; один Bearer недостаточен.
 3. **Безопасность сессий и токенов:**
    - Валидация формата `sessionid` и кук по строгому regex-шаблону перед отправкой во внутренние запросы.
    - Использование постоянных iCal-токенов вместо долгосрочного хранения паролей студентов.
@@ -224,10 +225,21 @@ flowchart TD
 4. **Конфиденциальность (GDPR / Privacy-friendly):**
    - Аналитика не сохраняет сырые идентификаторы пользователей (`chat.id` / `user.id`).
    - Идентификаторы необратимо псевдонимизируются через `HMAC-SHA-256` с солью окружения.
+   - Сайт отправляет только анонимные события (`js/analytics.js` → `/api/stats` на Vercel → `api/analytics/events.js` на VPS → Redis); поля события жёстко ограничены allowlist в `api/_lib/analytics-relay.js`.
 5. **Заголовки безопасности:**
    - В [vercel.json](vercel.json) настроены `Content-Security-Policy`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`; `server.js` отдаёт те же заголовки и только публичные файлы сайта.
+   - CSP запрещает встроенный JavaScript и HTML-обработчики событий. Браузерные API проверяют Origin; все API запрещают кэширование ответов. Персональные сессии и задания доступны только в личном чате с ботом.
+
+Native Redis требует отдельные ACL credentials и совпадающие `KV_ENVIRONMENT`/server marker.
+История Git, известные уязвимости зависимостей и восстановление Redis проверяются в CI.
+Найденный исторический токен требует отзыва; локальный дамп содержит незашифрованные
+сессии. Подробности, границы проверки и порядок применения:
+[проверка безопасности](.github/SECURITY-REVIEW.md).
 6. **Право на забвение (Right-to-Erasure):**
    - Команды `/del_lms` и `/logout` полностью стирают сохранённые данные сессии из базы данных и памяти.
+
+Проверенные сценарии, ограничения защиты и настройки перед выпуском описаны в
+[проверке безопасности от 2 декабря 2026](.github/SECURITY-REVIEW.md).
 
 ---
 
@@ -279,8 +291,10 @@ GradeMaster/
 │   │   ├── lms.js               # Интеграция с Moodle LMS (парсер iCalendar)
 │   │   ├── aitu.js              # Интеграция с AITU Learn (парсер квизов)
 │   │   └── README.md            # Подробный гайд по развертыванию бота
+│   ├── stats.js                 # Endpoint анонимной телеметрии сайта (/api/stats)
+│   ├── analytics/
+│   │   └── events.js            # api/analytics/events.js: приём событий сайта от Vercel (VPS, Bearer + Lua EVAL)
 │   └── stats/                   # Модуль анонимной аналитики
-│       ├── index.js             # Endpoint телеметрии
 │       └── engine.js            # Движок подсчета DAU и посещений
 │
 └── tests/                       # Автоматические тесты (105+ тестов)
@@ -310,6 +324,13 @@ python -m http.server 8080
 
 Сайт откроется по адресу `http://localhost:8080`.
 
+**Вариант 3 (сайт + API + бот, как на VPS):**
+
+```bash
+npm ci
+npm start      # node server.js, по умолчанию http://localhost:3000
+```
+
 > **Примечание:** Для работы формы обратной связи на локальном сервере требуется запуск бессерверных функций через [Vercel CLI](https://vercel.com/docs/cli):
 >
 > ```bash
@@ -335,8 +356,13 @@ SESSION_ENC_KEY="base64-ключ-на-32-байта"
 # Секретный ключ для авторизации cron-запросов и GET /api/stats (openssl rand -hex 32)
 CRON_SECRET="your_cron_secret_key"
 
+# Независимый ключ подписи административных HTTP-запросов (32+ символа)
+ADMIN_SIGNING_KEY="independent_admin_signing_key"
+
 # Хранилище — ровно один вариант:
-REDIS_URL="redis://redis:6379/0"                       # VPS (уже задан в docker-compose.yml)
+REDIS_URL="redis://application_production:<password>@redis:6379/0" # из provision-redis.js
+KV_ENVIRONMENT="production"
+REDIS_ACL_FILE="/secure/path/users.acl"
 KV_REST_API_URL="https://your-kv-instance.upstash.io"  # Vercel KV / Upstash
 KV_REST_API_TOKEN="your_kv_rest_token"
 
@@ -354,13 +380,51 @@ ANALYTICS_SALT="super_secret_analytics_salt_key"
 ```bash
 git clone https://github.com/Diasb4/Calculator.git /opt/grademaster && cd /opt/grademaster
 cp .env.example .env && chmod 600 .env   # заполнить TELEGRAM_BOT_TOKEN, ADMIN_CHAT_ID, SESSION_ENC_KEY, CRON_SECRET
-docker compose up -d --build
-docker compose logs -f bot              # ждём «Long polling started (webhook removed)»
 ```
+
+Перед первым запуском подготовить ACL, application credentials и server marker по
+[инструкции Redis](.github/SECURITY-REVIEW.md#подготовка-redis-перед-выпуском).
+Для существующего VPS сохранить его volume и применить изменения в окно обслуживания.
 
 Перенос данных из Upstash: `node --env-file=.env scripts/export_kv.js kv_dump.json` там, где настроен Upstash, затем на VPS:
 `docker compose run --rm --no-deps -v "$PWD/import:/import:ro" bot node scripts/import_kv.js /import/kv_dump.json`.
 Дамп содержит сессии студентов — не коммитьте его и удалите после импорта.
+
+### CI/CD бота
+
+GitHub Actions проверяет JavaScript, тесты, сценарии деплоя/отката и сборку Docker.
+Подготовлены обновление бота по проверенному SHA и автоматический возврат предыдущего
+образа при сбое healthcheck. Автодеплой по умолчанию выключен. Настройка ограниченного
+SSH-доступа, GitHub Environment и ввод в эксплуатацию описаны в
+[инструкции CI/CD](.github/DEPLOYMENT.md). После включения CD ручные команды `compose up`
+из старого checkout заменяются процедурами из этой инструкции.
+
+### Добровольная поддержка
+
+Страница `/support` работает на русском, казахском и английском. В боте доступны
+`/support` и `/donate`. Все функции остаются бесплатными; предлагаемые суммы
+200 / 500 / 1 000 ₸ не дают подписок или привилегий.
+
+Выбран Kaspi Pay для существующего ИП владельца; предоставленная публичная ссылка
+сохранена в `TIP_JAR_URL` шаблона окружения. Оплата по умолчанию выключена:
+нужны проверка получателя, назначения/учёта и тестовый перевод.
+Включение после условий запуска — `TIP_JAR_ENABLED=true`.
+Сумму покупатель вводит в Kaspi.kz самостоятельно. Ссылка из бота дополнительно
+требует `TIP_JAR_BOT_ENABLED=true` после проверки правил Telegram.
+[Настройка и условия запуска](.github/planning/tip-jar-compliance.md),
+[черновики анонса](.github/planning/tip-jar-announcement.md).
+
+События интереса к поддержке находятся в `gm:fin:*` и не меняют счётчики расчётов.
+Они не подтверждают оплату. Локальный интеграционный тест:
+`npm run test:financial:redis` (Bash + Docker; создаёт отдельный временный Redis).
+Визуальная проверка: `python .github/scripts/check-support-browser.py` при запущенном
+локальном сервере на 4173; нужны Python Playwright и Chrome. Скрипт блокирует внешние
+запросы. GA4 также отключён на localhost/loopback.
+
+Оценка других университетов, схема академических правил и методика спроса —
+[P4 research](.github/planning/p4-product-research.md). Новые правила в калькуляторы
+не подключены. [Продуктовый отчёт](.github/planning/product-report-2026-12.md) остаётся
+черновиком до получения production-метрик после выката.
 
 ---
 
@@ -368,14 +432,18 @@ docker compose logs -f bot              # ждём «Long polling started (webho
 
 Тестовый набор покрывает всю бизнес-логику калькуляторов, безопасность эндпоинтов, парсинг данных и маршрутизацию сообщений бота.
 
-Для запуска тестов используется нативный раннер Node.js (рекомендуется Node.js 20+):
+Для запуска тестов используется нативный раннер Node.js (требуется Node.js 22+):
 
 ```bash
 # Установка dev-зависимостей (LinkeDOM для эмуляции DOM)
-npm ci
+npm ci --ignore-scripts
 
 # Запуск полного набора из 105+ тестов
 npm test
+
+# E2E с локальными заглушками; настоящий Redis ACL/backup/replay drill
+node --test tests/e2e/*.test.cjs
+npm run test:security:redis
 ```
 
 ### Что проверяется в тестах

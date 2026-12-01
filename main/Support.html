@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#090d16">
+    <title>Поддержка GradeMaster</title>
+    <meta name="description" content="Помогите развивать GradeMaster: улучшать калькуляторы и бота, исправлять ошибки и сохранять бесплатный доступ для студентов.">
+    <link rel="manifest" href="../manifest.json">
+    <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="../style/style.css">
+    <link rel="stylesheet" href="../style/navbarResponsive.css">
+    <link rel="stylesheet" href="../style/styleForSupport.css">
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
+    <script src="../js/ga-init.js"></script>
+</head>
+<body>
+    <nav class="navbar" aria-label="GradeMaster">
+        <a href="/index.html" class="nav-button" data-translate="nav_home">← Главная</a>
+        <div class="nav-buttons">
+            <select id="language-toggle" class="nav-button" aria-label="Язык">
+                <option value="ru" lang="ru">Русский</option>
+                <option value="kk" lang="kk">Қазақша</option>
+                <option value="en" lang="en">English</option>
+            </select>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
+        </div>
+    </nav>
+    <main class="support-layout">
+        <section class="support-intro" aria-labelledby="support-heading">
+            <a class="support-wordmark" href="/index.html">GradeMaster</a>
+            <h1 id="support-heading" data-translate="support_heading">Помогите GradeMaster<br>стать лучше.</h1>
+            <p class="support-lead" data-translate="support_lead">Если GradeMaster выручает вас с оценками, можно сказать спасибо и поддержать дальнейшую разработку комфортной для вас суммой.</p>
+            <p class="support-motto">Free Forever — Supported by Community.</p>
+            <ul class="support-principles">
+                <li data-translate="support_principle_free">Калькуляторы, интеграции и бот остаются бесплатными для всех.</li>
+                <li data-translate="support_principle_equal">Ваш вклад помогает уделять больше времени разработке.</li>
+                <li data-translate="support_principle_optional">Поддержка полностью добровольная и не влияет на доступ к функциям.</li>
+            </ul>
+            <a class="support-return" href="/index.html" data-translate="support_continue">К калькуляторам</a>
+        </section>
+        <section class="support-panel" aria-labelledby="support-panel-title">
+            <h2 id="support-panel-title" data-translate="support_panel_title">Ваш вклад</h2>
+            <p class="support-panel-copy" data-translate="support_amount_intro">Выберите комфортную сумму или укажите свою.</p>
+            <fieldset class="support-amounts">
+                <legend class="support-sr-only" data-translate="support_amount_legend">Сумма поддержки в тенге</legend>
+                <button type="button" class="support-amount" data-amount="200" aria-pressed="false"><span>200 ₸</span></button>
+                <button type="button" class="support-amount" data-amount="500" aria-pressed="true"><span>500 ₸</span><small data-translate="support_recommended">Рекомендуемая</small></button>
+                <button type="button" class="support-amount" data-amount="1000" aria-pressed="false"><span>1 000 ₸</span></button>
+            </fieldset>
+            <label for="support-custom" data-translate="support_custom_label">Другая сумма, ₸</label>
+            <input id="support-custom" type="number" inputmode="decimal" min="0.01" max="1000000" step="0.01" placeholder="Например, 300" data-translate="support_custom_placeholder" data-translate-type="placeholder" aria-describedby="support-amount-error support-manual-hint">
+            <p id="support-amount-error" class="support-error" role="status" aria-live="polite"></p>
+            <p id="support-selection" class="support-selection" aria-live="polite"></p>
+            <p id="support-manual-hint" class="support-manual" data-translate="support_manual_hint">Сумма не переносится в Kaspi автоматически. Введите её вручную в приложении Kaspi.kz и проверьте получателя перед переводом.</p>
+            <a id="support-pay" class="support-pay" aria-disabled="true" tabindex="-1" target="_blank" rel="noopener noreferrer" data-translate="support_open_kaspi">Перейти в Kaspi Pay</a>
+            <p id="support-status" class="support-status" role="status" aria-live="polite" data-translate="support_pending">Приём поддержки через Kaspi Pay пока недоступен.</p>
+            <p id="support-recipient" class="support-recipient" hidden></p>
+            <noscript><p data-translate="support_nojs">Включите JavaScript, чтобы открыть ссылку Kaspi Pay.</p></noscript>
+        </section>
+        <section class="support-questions" aria-label="О поддержке" data-translate="support_questions_label" data-translate-type="aria-label">
+            <h2 data-translate="support_question_title">Как помогает ваш вклад</h2>
+            <p data-translate="support_question_answer">Я развиваю GradeMaster, чтобы студентам было проще разобраться с оценками. Ваша поддержка помогает мне уделять больше времени разработке и исправлению ошибок. Спасибо, что пользуетесь проектом и делитесь обратной связью.</p>
+            <a href="/main/Feedback.html" data-translate="support_feedback">Написать разработчику</a>
+        </section>
+    </main>
+    <script src="../js/language.js"></script>
+    <script src="../js/localization.js"></script>
+    <script src="../js/analytics.js"></script>
+    <script src="../js/support.js"></script>
+</body>
+</html>

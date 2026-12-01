@@ -1,0 +1,117 @@
+name: Deploy bot
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation on the VPS
+        type: choice
+        options: [status, deploy, rollback]
+        default: status
+      target_sha:
+        description: Full commit SHA (deploy defaults to main; rollback defaults to previous)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  validate:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (vars.VPS_DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      command: ${{ steps.command.outputs.command }}
+    steps:
+      # No checkout, artifacts, PR code or npm dependencies in this privileged workflow.
+      - name: Authorize the exact revision and operation
+        id: command
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_OPERATION: ${{ inputs.operation }}
+          INPUT_SHA: ${{ inputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          operation=deploy
+          sha="$RUN_SHA"
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            operation="$INPUT_OPERATION"
+            sha="$INPUT_SHA"
+          fi
+          case "$operation" in
+            status) [[ -z "$sha" ]] || exit 1; command=status ;;
+            rollback)
+              [[ -z "$sha" || "$sha" =~ ^[a-f0-9]{40}$ ]] || exit 1
+              command="rollback${sha:+ $sha}"
+              ;;
+            deploy)
+              main_sha=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
+              sha=${sha:-$main_sha}
+              [[ "$sha" =~ ^[a-f0-9]{40}$ && "$sha" == "$main_sha" ]] || {
+                echo 'Deploy requires the current main SHA. Use rollback for an older healthy release.' >&2
+                exit 1
+              }
+              # Manual deploys must pass the same CI gate as automatic deploys.
+              gh api --method GET "repos/$REPOSITORY/actions/workflows/ci.yml/runs" \
+                -f head_sha="$sha" -f event=push -f status=success -f per_page=100 |
+                jq -e --arg sha "$sha" --arg repo "$REPOSITORY" \
+                  'any(.workflow_runs[]; .head_sha == $sha and .head_branch == "main" and
+                   .head_repository.full_name == $repo and .conclusion == "success")' >/dev/null
+              command="deploy $sha"
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'command=%s\n' "$command" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: validate
+    concurrency:
+      group: vps-bot-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production-vps
+    steps:
+      - name: Call the restricted VPS dispatcher
+        env:
+          REMOTE_COMMAND: ${{ needs.validate.outputs.command }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || exit 1
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || exit 1
+          port=${VPS_PORT:-22}
+          [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port > 0 && 10#$port <= 65535)) || exit 1
+          [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]] || {
+            echo 'Configure the SSH key and verified host key in production-vps.' >&2; exit 1;
+          }
+          [[ "$REMOTE_COMMAND" =~ ^(status|deploy\ [a-f0-9]{40}|rollback(\ [a-f0-9]{40})?)$ ]] || exit 1
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/gm-ssh.XXXXXX")
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -F /dev/null -i "$ssh_dir/key" -p "$port" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "$VPS_USER@$VPS_HOST" "$REMOTE_COMMAND"

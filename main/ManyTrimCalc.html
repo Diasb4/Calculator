@@ -2,14 +2,19 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=5.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#090d16">
+    <link rel="canonical" href="CumulativeGPA.html">
+    <meta http-equiv="refresh" content="0; url=CumulativeGPA.html">
     <link rel="manifest" href="../manifest.json">
     <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="../icons/icon-192.svg">
     <link rel="stylesheet" href="../style/style.css">
     <link rel="stylesheet" href="../style/styleForCumulative.css">
     <link rel="stylesheet" href="../style/navbarResponsive.css">
+    <title>Средний GPA — GradeMaster</title>
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
+<script src="../js/ga-init.js"></script>
 </head>
 <body>
     <nav class="navbar">
@@ -23,28 +28,9 @@
 
     <div class="container">
         <h1 data-translate="cumulative_title">Калькулятор среднего GPA за триместры</h1>
-        <p class="subtitle" data-translate="cumulative_desc">Введите GPA и кредиты для каждого триместра</p>
-
-        <div class="formula">
-            GPA = Σ(GPA<sub>i</sub> × <span data-translate="cumulative_credits">кредиты</span><sub>i</sub>) / Σ(<span data-translate="cumulative_credits">кредиты</span><sub>i</sub>)
-        </div>
-
-        <div class="input-group">
-            <label for="terms-count" data-translate="terms_count">Количество триместров:</label>
-            <input type="number" id="terms-count" min="1" max="20" value="3">
-        </div>
-
-        <button id="generate-terms" class="calculate-btn" data-translate="generate_terms">Сгенерировать поля</button>
-
-        <div id="terms-container"></div>
-
-        <button id="calculate-cumulative" class="calculate-btn" style="display: none;" data-translate="calculate_cumulative">Рассчитать общий GPA</button>
-
-        <div class="warning-text">
-            <strong data-translate="cumulative_warning">Важно: Введите корректные данные для всех триместров!</strong>
-        </div>
-
-        <div id="result" role="status" aria-live="polite" class="result"></div>
+        <p class="subtitle">
+            Страница перенесена: <a href="CumulativeGPA.html" data-translate="option_cumulative_title">Средний GPA за триместры</a>.
+        </p>
     </div>
 
     <footer>
@@ -54,7 +40,8 @@
 
     <script src="../js/language.js"></script>
     <script src="../js/localization.js"></script>
-    <script src="../js/cumulative.js"></script>
     <script src="../js/analytics.js"></script>
+<script src="../js/redirect-cumulative.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
 </body>
 </html>

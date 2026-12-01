@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { authorizedWebhook, authorizedCron } = require('./helpers/http-fixtures.cjs');
 const { parseHTML } = require('linkedom');
 
 const root = path.resolve(__dirname, '..');
@@ -655,7 +656,7 @@ test('Telegram bot: admin panel and setup handler execute without ReferenceError
             json: (data) => { responsePayload = data; }
         };
 
-        await bot(adminReq, mockRes);
+        await authorizedWebhook(bot, adminReq, mockRes);
         assert.equal(responseCode, 200);
         assert.equal(responsePayload?.ok, true);
 
@@ -671,7 +672,7 @@ test('Telegram bot: admin panel and setup handler execute without ReferenceError
             status: (code) => { responseCode = code; return mockSetupRes; },
             json: (data) => { setupPayload = data; }
         };
-        await bot({ method: 'GET', query: { setup: '1' } }, mockSetupRes);
+        await authorizedWebhook(bot, { method: 'GET', query: { setup: '1' } }, mockSetupRes);
         assert.equal(responseCode, 200);
         assert.equal(setupPayload?.ok, true);
         assert.match(setupPayload?.message, /Webhook успешно привязан/);
@@ -684,7 +685,7 @@ test('Telegram bot: admin panel and setup handler execute without ReferenceError
             status: (code) => { responseCode = code; return mockNoTokenRes; },
             json: (data) => { noTokenPayload = data; }
         };
-        await bot({ method: 'GET', query: { setup: '1' } }, mockNoTokenRes);
+        await authorizedWebhook(bot, { method: 'GET', query: { setup: '1' } }, mockNoTokenRes);
         assert.equal(responseCode, 500);
         assert.match(noTokenPayload?.error, /TELEGRAM_BOT_TOKEN не задан/);
 
@@ -807,7 +808,7 @@ test('Cron: sends critical 1-hour alert with sound and deduplicates repeated inv
             json: (data) => { mockResJson = data; return mockRes; }
         };
 
-        await cron({ headers: {} }, mockRes);
+        await authorizedCron(cron, { headers: {} }, mockRes);
 
         assert.equal(mockResStatus, 200);
         assert.equal(mockResJson.ok, true);
@@ -821,7 +822,7 @@ test('Cron: sends critical 1-hour alert with sound and deduplicates repeated inv
 
         // 2. Second invocation: must NOT re-send duplicate alert
         mockResJson = null;
-        await cron({ headers: {} }, mockRes);
+        await authorizedCron(cron, { headers: {} }, mockRes);
 
         assert.equal(mockResStatus, 200);
         assert.equal(mockResJson.criticalQuizzes, 1);
@@ -931,7 +932,7 @@ test('Cron Multi-User: sends personalized alerts to multiple users concurrently'
             json: (data) => { resultJson = data; }
         };
 
-        await cron({ headers: {} }, mockRes);
+        await authorizedCron(cron, { headers: {} }, mockRes);
 
         assert.equal(resultJson.ok, true);
         assert.equal(resultJson.criticalSent, 2);
@@ -947,7 +948,7 @@ test('Cron Multi-User: sends personalized alerts to multiple users concurrently'
 
         // Verify deduplication on 2nd run
         sentMessages.length = 0;
-        await cron({ headers: {} }, mockRes);
+        await authorizedCron(cron, { headers: {} }, mockRes);
         assert.equal(sentMessages.length, 0, 'No duplicate messages sent on next check');
 
     } finally {
@@ -1062,7 +1063,7 @@ test('Cron & Bot: Gaukhar receives tailored alerts and greetings', async () => {
             json: (data) => { resultJson = data; }
         };
 
-        await cron({ headers: {} }, mockRes);
+        await authorizedCron(cron, { headers: {} }, mockRes);
 
         assert.equal(resultJson.ok, true);
         assert.equal(resultJson.criticalSent, 1);
@@ -1091,7 +1092,7 @@ test('Cron & Bot: Gaukhar receives tailored alerts and greetings', async () => {
             status: () => res,
             json: () => {}
         };
-        await bot(req, res);
+        await authorizedWebhook(bot, req, res);
 
         assert.ok(sentMessages.length > 0);
         const welcomeMsg = sentMessages[0];
@@ -1174,7 +1175,7 @@ test('Telegram Bot: Trolling pack 2.0 for Gaukhar (attendance, grade, GPA, help,
         };
 
         // Gaukhar sends /memory
-        await bot(createReq('/memory'), mockRes);
+        await authorizedWebhook(bot, createReq('/memory'), mockRes);
         assert.ok(sentMessages.length > 0);
         const memMsg = sentMessages[sentMessages.length - 1];
         assert.match(memMsg.text, /Экспресс-тест памяти для Гаухар/);
@@ -1182,12 +1183,12 @@ test('Telegram Bot: Trolling pack 2.0 for Gaukhar (attendance, grade, GPA, help,
         assert.match(memMsg.text, /закрыла входную дверь/);
 
         // Gaukhar clicks "Отзыв / Поддержка"
-        await bot(createReq('Отзыв / Поддержка'), mockRes);
+        await authorizedWebhook(bot, createReq('Отзыв / Поддержка'), mockRes);
         const feedMsg = sentMessages[sentMessages.length - 1];
         assert.match(feedMsg.text, /Гаухар, ты точно хотела написать разработчику или случайно забыла/);
 
         // Another user clicking "Отзыв / Поддержка" gets standard message
-        await bot(createReq('Отзыв / Поддержка', '999999'), mockRes);
+        await authorizedWebhook(bot, createReq('Отзыв / Поддержка', '999999'), mockRes);
         const regularFeedMsg = sentMessages[sentMessages.length - 1];
         assert.doesNotMatch(regularFeedMsg.text, /Гаухар/);
 
@@ -1417,7 +1418,7 @@ test('Telegram Bot: LMS commands (/lms, /set_lms, /del_lms) and keyboard updates
         };
 
         // 1. Unsubscribed student calls /lms -> gets setup instructions
-        await bot(createReq('/lms'), mockRes);
+        await authorizedWebhook(bot, createReq('/lms'), mockRes);
         const unsubscribedMsg = sentMessages[sentMessages.length - 1];
         assert.match(unsubscribedMsg.text, /Дедлайны Moodle LMS/);
         assert.match(unsubscribedMsg.text, /Как подключить за 1 минуту/);
@@ -1448,7 +1449,7 @@ test('Telegram Bot: LMS commands (/lms, /set_lms, /del_lms) and keyboard updates
             quizzesCount: 1
         });
 
-        await bot(createReq('/set_lms valid_session_token'), mockRes);
+        await authorizedWebhook(bot, createReq('/set_lms valid_session_token'), mockRes);
         const connectMsg = sentMessages[sentMessages.length - 1];
         assert.match(connectMsg.text, /Moodle LMS успешно подключен!/);
         assert.match(connectMsg.text, /вечный токен календаря/);
@@ -1459,7 +1460,7 @@ test('Telegram Bot: LMS commands (/lms, /set_lms, /del_lms) and keyboard updates
         assert.equal(hasLmsAfter, true);
 
         // 5. Disconnect via /del_lms
-        await bot(createReq('/del_lms'), mockRes);
+        await authorizedWebhook(bot, createReq('/del_lms'), mockRes);
         const disconnectMsg = sentMessages[sentMessages.length - 1];
         assert.match(disconnectMsg.text, /Сессия Moodle LMS отключена/);
 
@@ -1524,23 +1525,23 @@ test('Telegram Bot: Cookie guide text and commands (/cookie, /cookies, /гайд
         };
 
         // 1. /cookie
-        await bot(createReq('/cookie'), mockRes);
+        await authorizedWebhook(bot, createReq('/cookie'), mockRes);
         assert.ok(sentMessages.length > 0);
         assert.match(sentMessages[sentMessages.length - 1].text, /Как подключить куки и напоминания/i);
 
         // 2. /гайд
-        await bot(createReq('/гайд'), mockRes);
+        await authorizedWebhook(bot, createReq('/гайд'), mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /Как подключить куки и напоминания/i);
 
         // 3. /set_lms without params
-        await bot(createReq('/set_lms'), mockRes);
+        await authorizedWebhook(bot, createReq('/set_lms'), mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /Как подключить куки и напоминания/i);
 
         // 4. /телефон and /mobile
-        await bot(createReq('/телефон'), mockRes);
+        await authorizedWebhook(bot, createReq('/телефон'), mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /Инструкция с телефона/i);
 
-        await bot(createReq('гайд как с телефона'), mockRes);
+        await authorizedWebhook(bot, createReq('гайд как с телефона'), mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /Инструкция с телефона/i);
 
         // 5. Callback query wiz_cookie_guide
@@ -1555,7 +1556,7 @@ test('Telegram Bot: Cookie guide text and commands (/cookie, /cookies, /гайд
                 }
             }
         };
-        await bot(callbackReq, mockRes);
+        await authorizedWebhook(bot, callbackReq, mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /Как подключить куки и напоминания/i);
 
     } finally {
@@ -1812,14 +1813,14 @@ test('Telegram Bot: /done command, keyboards, and callback query flows for compl
             }
         });
 
-        await bot(msgReq('/done'), mockRes);
+        await authorizedWebhook(bot, msgReq('/done'), mockRes);
         assert.match(sentMessages[sentMessages.length - 1].text, /У вас пока не подключены ни LMS, ни AITU Learn/);
 
         // Connect LMS session
         await lms.saveUserLmsSession(studentId, 'https://lms.astanait.edu.kz/calendar/export_execute.php?userid=5&authtoken=zzz');
 
         // /done with LMS connected
-        await bot(msgReq('/сдал'), mockRes);
+        await authorizedWebhook(bot, msgReq('/сдал'), mockRes);
         const lastMsg = sentMessages[sentMessages.length - 1];
         assert.match(lastMsg.text, /Управление сданными заданиями/);
         assert.ok(lastMsg.reply_markup.inline_keyboard.some(row => row.some(btn => btn.callback_data === 'lms_mark_menu')));
@@ -1831,6 +1832,7 @@ test('Telegram Bot: /done command, keyboards, and callback query flows for compl
             body: {
                 callback_query: {
                     id: 'cq_test_1',
+                    from: { id: studentId },
                     message: { chat: { id: studentId }, message_id: 88 },
                     data
                 }
@@ -1838,22 +1840,22 @@ test('Telegram Bot: /done command, keyboards, and callback query flows for compl
         });
 
         // Mark event 777 done
-        await bot(cbReq('mark_lms_777'), mockRes);
+        await authorizedWebhook(bot, cbReq('mark_lms_777'), mockRes);
         const completedEvents = await lms.getUserCompletedLmsEvents(studentId);
         assert.ok(completedEvents.has('777'));
 
         // Unmark event 777
-        await bot(cbReq('unmark_lms_777'), mockRes);
+        await authorizedWebhook(bot, cbReq('unmark_lms_777'), mockRes);
         const completedAfterUnmark = await lms.getUserCompletedLmsEvents(studentId);
         assert.strictEqual(completedAfterUnmark.has('777'), false);
 
         // Mark learn quiz done
-        await bot(cbReq('mark_lrn_quiz99'), mockRes);
+        await authorizedWebhook(bot, cbReq('mark_lrn_quiz99'), mockRes);
         const completedQuizzes = await aitu.getUserCompletedQuizzes(studentId);
         assert.ok(completedQuizzes.has('quiz99'));
 
         // Unmark learn quiz
-        await bot(cbReq('unmark_lrn_quiz99'), mockRes);
+        await authorizedWebhook(bot, cbReq('unmark_lrn_quiz99'), mockRes);
         const quizzesAfterUnmark = await aitu.getUserCompletedQuizzes(studentId);
         assert.strictEqual(quizzesAfterUnmark.has('quiz99'), false);
 
@@ -1976,7 +1978,8 @@ test('Top-3: SWR in-memory caching and snapshot fallback on 502/timeout for LMS 
     }
 });
 
-test('Top-2 & Top-4: Default weekly view, getEndOfWeek, and interactive course filtering', () => {
+test('Top-2 & Top-4: Default weekly view, getEndOfWeek, and interactive course filtering', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-23T10:00:00Z') });
     const lms = require('../api/bot/lms.js');
     const aitu = require('../api/bot/aitu.js');
     const bot = require('../api/bot/index.js');
@@ -2186,7 +2189,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 1. Student taps "Отмена / Главное меню" (with or without ❌)
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: 'Отмена / Главное меню', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2198,7 +2201,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 2. Student taps "❌ Отмена / Главное меню"
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: '❌ Отмена / Главное меню', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2207,7 +2210,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 3. Greeting "Привет"
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: 'Привет', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2218,7 +2221,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 4. Typo slash command "/calck"
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: '/calck', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2228,7 +2231,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 5. Short noise "???"
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: '???', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2238,7 +2241,7 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
 
         // 6. Gratitude "Спасибо"
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: 'спасибо большое', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2250,14 +2253,14 @@ test('Message Routing: Cancel buttons, greetings, unknown commands, and feedback
         bot._userRateLimits.clear();
         sentApiMessages.length = 0;
         // Enter feedback mode
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: 'Отзыв / Поддержка', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
 
         sentApiMessages.length = 0;
         // Send real message
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: { message: { chat: { id: studentChatId }, text: 'Хотелось бы добавить темную тему в бот', from: { id: studentChatId, username: 'testuser' } } }
         }, mockRes);
@@ -2340,7 +2343,7 @@ test('Auto-detection: Calendar export URL and Learn cookie automatically connect
         sentApiMessages.length = 0;
 
         // Student sends RAW calendar link (exactly like student 🚬 sent)
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: {
                 message: {
@@ -2581,7 +2584,7 @@ test('Telegram Bot: Persistent user registration in KV and /broadcast delivery w
             end: () => {}
         };
         sentTelegramMessages.length = 0;
-        await bot(nonAdminReq, fakeRes);
+        await authorizedWebhook(bot, nonAdminReq, fakeRes);
         assert.strictEqual(sentTelegramMessages.length, 1);
         assert.strictEqual(sentTelegramMessages[0].chat_id, 123456);
         assert.match(sentTelegramMessages[0].text, /Доступ запрещен/);
@@ -2598,7 +2601,7 @@ test('Telegram Bot: Persistent user registration in KV and /broadcast delivery w
             }
         };
         sentTelegramMessages.length = 0;
-        await bot(adminEmptyReq, fakeRes);
+        await authorizedWebhook(bot, adminEmptyReq, fakeRes);
         assert.strictEqual(sentTelegramMessages.length, 1);
         assert.match(sentTelegramMessages[0].text, /Введите текст для рассылки/);
 
@@ -2614,7 +2617,7 @@ test('Telegram Bot: Persistent user registration in KV and /broadcast delivery w
             }
         };
         sentTelegramMessages.length = 0;
-        await bot(adminBroadcastReq, fakeRes);
+        await authorizedWebhook(bot, adminBroadcastReq, fakeRes);
 
         // Check delivered messages
         const broadcastRecipients = sentTelegramMessages.map(m => String(m.chat_id));
@@ -2745,6 +2748,7 @@ test('Bot: Mark All Done and in-place multi-select for LMS and Learn (/done all,
             body: {
                 callback_query: {
                     id: 'cq_test_mark',
+                    from: { id: studentId },
                     message: { chat: { id: studentId }, message_id: 555 },
                     data
                 }
@@ -2793,7 +2797,7 @@ test('Bot: Mark All Done and in-place multi-select for LMS and Learn (/done all,
         };
 
         // In-place mark single quiz (mark_lrn_q10)
-        await bot(makeCallbackReq('mark_lrn_q10'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('mark_lrn_q10'), mockRes);
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q10'));
         // Verify editMessageText was called and still contains remaining quiz q20
         const lastEdit = editedMessages[editedMessages.length - 1];
@@ -2802,34 +2806,34 @@ test('Bot: Mark All Done and in-place multi-select for LMS and Learn (/done all,
         assert.ok(!lastEdit.reply_markup.inline_keyboard.some(row => row.some(b => b.callback_data === 'mark_lrn_q10')));
 
         // Mark ALL remaining quizzes (mark_all_lrn)
-        await bot(makeCallbackReq('mark_all_lrn'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('mark_all_lrn'), mockRes);
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q20'));
         const finishEdit = editedMessages[editedMessages.length - 1];
         assert.match(finishEdit.text, /Все квизы.*отмечены как сданные/);
 
         // Unmark ALL quizzes (unmark_all_lrn)
-        await bot(makeCallbackReq('unmark_all_lrn'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('unmark_all_lrn'), mockRes);
         assert.strictEqual((await aitu.getUserCompletedQuizzes(studentId)).size, 0);
 
         // In-place mark single LMS event (mark_lms_lms10)
-        await bot(makeCallbackReq('mark_lms_lms10'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('mark_lms_lms10'), mockRes);
         assert.ok((await lms.getUserCompletedLmsEvents(studentId)).has('lms10'));
         const lmsEdit = editedMessages[editedMessages.length - 1];
         assert.ok(lmsEdit.reply_markup.inline_keyboard.some(row => row.some(b => b.callback_data === 'mark_lms_lms20')));
         assert.ok(!lmsEdit.reply_markup.inline_keyboard.some(row => row.some(b => b.callback_data === 'mark_lms_lms10')));
 
         // Mark ALL remaining LMS events (mark_all_lms)
-        await bot(makeCallbackReq('mark_all_lms'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('mark_all_lms'), mockRes);
         assert.ok((await lms.getUserCompletedLmsEvents(studentId)).has('lms20'));
         const lmsFinishEdit = editedMessages[editedMessages.length - 1];
         assert.match(lmsFinishEdit.text, /Все задания.*отмечены как сданные/);
 
         // Unmark ALL LMS events (unmark_all_lms)
-        await bot(makeCallbackReq('unmark_all_lms'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('unmark_all_lms'), mockRes);
         assert.strictEqual((await lms.getUserCompletedLmsEvents(studentId)).size, 0);
 
         // Mark everything at once (mark_all_everything)
-        await bot(makeCallbackReq('mark_all_everything'), mockRes);
+        await authorizedWebhook(bot, makeCallbackReq('mark_all_everything'), mockRes);
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q10'));
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q20'));
         assert.ok((await lms.getUserCompletedLmsEvents(studentId)).has('lms10'));
@@ -2857,20 +2861,20 @@ test('Bot: Mark All Done and in-place multi-select for LMS and Learn (/done all,
         await lms.saveUserLmsSession(studentId, 'https://lms.astanait.edu.kz/calendar/export_execute.php?userid=999&authtoken=test');
         await aitu.saveUserSession(studentId, 'fake_sessionid_999');
 
-        await bot(makeMsgReq('/done all'), mockRes);
+        await authorizedWebhook(bot, makeMsgReq('/done all'), mockRes);
         const bothPrompt = sentMessages[sentMessages.length - 1];
         assert.match(bothPrompt.text, /Отметить всё как сданное/);
         assert.ok(bothPrompt.reply_markup.inline_keyboard.some(row => row.some(b => b.callback_data === 'mark_all_everything')));
 
         // Case B: Russian command variant /сдал всё
-        await bot(makeMsgReq('/сдал всё'), mockRes);
+        await authorizedWebhook(bot, makeMsgReq('/сдал всё'), mockRes);
         const rusPrompt = sentMessages[sentMessages.length - 1];
         assert.match(rusPrompt.text, /Отметить всё как сданное/);
 
         // Case C: Only LMS connected
         await aitu.deleteUserSession(studentId);
         await lms.clearUserCompletedLmsEvents(studentId);
-        await bot(makeMsgReq('/done all'), mockRes);
+        await authorizedWebhook(bot, makeMsgReq('/done all'), mockRes);
         assert.ok((await lms.getUserCompletedLmsEvents(studentId)).has('lms10'));
         assert.ok((await lms.getUserCompletedLmsEvents(studentId)).has('lms20'));
         const lmsDoneMsg = sentMessages[sentMessages.length - 1];
@@ -2880,7 +2884,7 @@ test('Bot: Mark All Done and in-place multi-select for LMS and Learn (/done all,
         await lms.deleteUserLmsSession(studentId);
         await aitu.saveUserSession(studentId, 'fake_sessionid_999');
         await aitu.clearUserCompletedQuizzes(studentId);
-        await bot(makeMsgReq('/сдал все'), mockRes);
+        await authorizedWebhook(bot, makeMsgReq('/сдал все'), mockRes);
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q10'));
         assert.ok((await aitu.getUserCompletedQuizzes(studentId)).has('q20'));
         const aituDoneMsg = sentMessages[sentMessages.length - 1];
@@ -2939,7 +2943,7 @@ test('Telegram Bot: clicking stale schedule button resets keyboard cleanly', asy
             json: () => res,
             end: () => {}
         };
-        await bot(req, res);
+        await authorizedWebhook(bot, req, res);
 
         assert.strictEqual(sentMessages.length, 1);
         assert.match(sentMessages[0].text, /Кнопка расписания удалена/);
@@ -3181,13 +3185,13 @@ test('SessionID validation: handles pipes ||, quotes, Cookie-Editor JSON, specia
     }
 });
 
-test('PWA cache configuration: sw.js includes analytics and localization.js preserves grademaster-v3', () => {
+test('PWA cache configuration: analytics is cached and localization preserves the current cache', () => {
     const swContent = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-    assert.match(swContent, /'grademaster-v3'/);
+    const cacheName = swContent.match(/const CACHE_NAME = '([^']+)'/)[1];
     assert.match(swContent, /'\.\/js\/analytics\.js'/);
 
     const locContent = fs.readFileSync(path.join(root, 'js/localization.js'), 'utf8');
-    assert.match(locContent, /name !== 'grademaster-v3'/);
+    assert.ok(locContent.includes(`name !== '${cacheName}'`));
     assert.doesNotMatch(locContent, /name !== 'grademaster-v2'/);
 });
 

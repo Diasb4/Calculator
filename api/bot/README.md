@@ -53,7 +53,7 @@ GradeMaster построен на **безсерверной (Serverless) мод
 - **Интеграции**:
   - `lms.astanait.edu.kz`: чтение iCal фидов по токену календаря (лабы, отчеты, домашки).
   - `learn.astanait.edu.kz`: прямой защищенный парсинг квизов курсов через сессию `sessionid`.
-- **Защита квот**: встроенный лимит подписчиков (`MAX_SUBSCRIBERS_LIMIT=60`), исключение мусорных событий посещаемости и маскирование чувствительных данных.
+- **Защита квот**: встроенный лимит подписчиков (`AITU_MAX_SUBSCRIBERS_LIMIT=70` для Learn, `LMS_MAX_SUBSCRIBERS_LIMIT=200` для LMS), исключение мусорных событий посещаемости и маскирование чувствительных данных.
 
 ---
 
@@ -77,7 +77,9 @@ GradeMaster построен на **безсерверной (Serverless) мод
 | `ADMIN_CHAT_ID` | **ДА** | Числовой ID админа(ов) через запятую | `1365231049` |
 | `SESSION_ENC_KEY` | **ДА** (production) | Ключ шифрования сессий студентов, `openssl rand -base64 32` | `q3J...=` |
 | `CRON_SECRET` | **ДА** (production) | Bearer-токен для `/api/cron` и `GET /api/stats` | `openssl rand -hex 32` |
-| `REDIS_URL` | Один из двух | Redis по TCP (на VPS задан в `docker-compose.yml`) | `redis://redis:6379/0` |
+| `ADMIN_SIGNING_KEY` | Admin HTTP | Независимый HMAC key для cron/setup, 32+ символов | Задать отдельно от Bearer |
+| `REDIS_URL` | Один из двух | Redis по TCP с application ACL credentials | Из `provision-redis.js` |
+| `KV_ENVIRONMENT` / `REDIS_ACL_FILE` | Native Redis | Stage и путь к ACL; нужен также server marker | См. инструкцию безопасности |
 | `KV_REST_API_URL` / `KV_REST_API_TOKEN` | Один из двух | Vercel KV / Upstash Redis REST | `https://...upstash.io` / `AX...` |
 | `TELEGRAM_SECRET_TOKEN` | Вебхук | Секрет вебхука, минимум 32 символа (не нужен в режиме polling) | `gm_sec_...` |
 | `TELEGRAM_CHAT_ID` | Сайт | Чат для обратной связи с сайта; запасной ID админа | `1365231049` |
@@ -96,8 +98,8 @@ GradeMaster построен на **безсерверной (Serverless) мод
 ```bash
 git clone https://github.com/Diasb4/Calculator.git
 cd Calculator
-npm install
-npm test # Убедитесь, что все 80 тестов проходят успешно
+npm ci --ignore-scripts
+npm test
 ```
 
 ### Шаг 2. Развёртывание через Vercel CLI
@@ -114,7 +116,7 @@ vercel --prod
 2. `TELEGRAM_CHAT_ID`
 3. `WEBAPP_URL` (например, `https://your-bot.vercel.app`)
 4. `TELEGRAM_SECRET_TOKEN` (сгенерируйте любую случайную строку)
-5. `MAX_SUBSCRIBERS_LIMIT` = `60`
+5. `AITU_MAX_SUBSCRIBERS_LIMIT` = `70`, `LMS_MAX_SUBSCRIBERS_LIMIT` = `200` (значения по умолчанию)
 
 Сделайте повторный деплой (`Redeploy`), чтобы переменные вступили в силу.
 
@@ -145,6 +147,11 @@ cp .env.example .env && chmod 600 .env
 ```
 
 ### Шаг 3. Перенос данных (если бот уже работал на Vercel)
+
+Сначала подготовить ACL и marker Redis по
+[инструкции безопасности](../../.github/SECURITY-REVIEW.md#подготовка-redis-перед-выпуском).
+Использовать отдельную restore-роль, свежую целевую базу и защищённый каталог дампа.
+Для существующего VPS сохранить volume и выбрать окно обслуживания.
 ```bash
 # на машине с доступом к Upstash:
 node --env-file=.env scripts/export_kv.js kv_dump.json
@@ -178,7 +185,7 @@ docker compose ps            # оба сервиса healthy
 
 * **В чём опасность:** Если в боте будет 500+ студентов и каждый запрос начнёт опрашивать LMS, Vercel мгновенно заблокирует ваш аккаунт за перерасход функций. Более того, **заморозятся ВСЕ проекты**, привязанные к этому аккаунту Vercel!
 * **Как проект защищён:**
-  1. Введён жесткий порог `MAX_SUBSCRIBERS_LIMIT = 60`. 61-й пользователь получит вежливое уведомление о лимите квот.
+  1. Введены жёсткие пороги подписчиков: 70 для Learn и 200 для LMS (`AITU_MAX_SUBSCRIBERS_LIMIT` / `LMS_MAX_SUBSCRIBERS_LIMIT`). Следующий пользователь получит вежливое уведомление о лимите квот.
   2. Фильтрация посещаемости: iCal парсер на лету отсекает мусорные события посещаемости, снижая объём обработки на 70%.
   3. Если функция парсит LMS дольше 8 секунд, срабатывает AbortController, предотвращая аварийное падение функции по таймауту Vercel.
 
@@ -239,7 +246,7 @@ docker compose ps            # оба сервиса healthy
 `server.js` запускает прогон через 60 секунд после старта и затем каждые 15 минут (`ENABLE_BACKGROUND_CRON=true`), без наложения прогонов.
 
 ### Вебхук-деплой (Vercel)
-Встроенные Vercel Cron убраны из `vercel.json`, чтобы два планировщика не дублировали рассылки. Если бот работает через вебхук, настройте внешний планировщик (например, [cron-job.org](https://cron-job.org)) на `GET https://your-bot.vercel.app/api/cron` раз в 15–60 минут с заголовком `Authorization: Bearer <CRON_SECRET>`.
+Встроенные Vercel Cron убраны из `vercel.json`, чтобы два планировщика не дублировали рассылки. Для webhook нужен внешний клиент с Bearer и новой HMAC-подписью, timestamp и nonce на каждый запрос. Один фиксированный Bearer больше не достаточен; формат описан в [SECURITY-REVIEW.md](../../.github/SECURITY-REVIEW.md#подпись-административных-запросов). Встроенный VPS cron подписи не требует.
 
 ---
 

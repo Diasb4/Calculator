@@ -1,13 +1,13 @@
 const statsEngine = require('./stats/engine.js');
 const { normalizeEvent, relayEvent } = require('./_lib/analytics-relay.js');
-const { safeCompare, isProduction, BoundedMap } = require('./_lib/util.js');
+const { safeCompare, BoundedMap } = require('./_lib/util.js');
+const { protectApi, getClientIp } = require('./_lib/security.js');
 
 const statsIpRateLimit = new BoundedMap(10000);
 const STATS_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const STATS_RATE_LIMIT_MAX_COUNT = 60;
 
 function isRateLimited(ip) {
-    if (!ip || ip === 'unknown') return false;
     const now = Date.now();
     const timestamps = (statsIpRateLimit.get(ip) || []).filter(ts => now - ts < STATS_RATE_LIMIT_WINDOW_MS);
     if (timestamps.length >= STATS_RATE_LIMIT_MAX_COUNT) {
@@ -19,24 +19,19 @@ function isRateLimited(ip) {
 }
 
 module.exports = async function handler(req, res) {
-    // CORS Headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS,GET');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (!protectApi(req, res, { methods: ['GET', 'POST'], browser: req.method !== 'GET' })) return;
 
-    if (req.method === 'OPTIONS') {
-        return res.status(200).end();
-    }
-
-    // Admin GET endpoint to inspect stats JSON (timing-safe authentication)
+    // Admin GET endpoint to inspect stats JSON (timing-safe authentication).
+    // Note: when deployed on Vercel with relay mode and no Upstash KV, this
+    // reads only local/in-memory stats; authoritative metrics live on the VPS.
     if (req.method === 'GET') {
-        const authHeader = req.headers ? req.headers['authorization'] : null;
-        const secret = process.env.CRON_SECRET || process.env.TELEGRAM_SECRET_TOKEN;
-        if (!secret && isProduction()) {
+        const authHeader = req.headers ? (req.headers['authorization'] || req.headers['Authorization']) : null;
+        const secret = (process.env.CRON_SECRET || '').trim();
+        if (!secret) {
             return res.status(503).json({ ok: false, error: 'Stats secret is not configured' });
         }
         if (secret) {
-            if (!authHeader || !safeCompare(authHeader, `Bearer ${secret}`)) {
+            if (typeof authHeader !== 'string' || !safeCompare(authHeader, `Bearer ${secret}`)) {
                 return res.status(401).json({ ok: false, error: 'Unauthorized' });
             }
         }
@@ -49,13 +44,10 @@ module.exports = async function handler(req, res) {
     }
 
     // Rate limit per client IP
-    const reqHeaders = req.headers || {};
-    const forwardedFor = reqHeaders['x-forwarded-for'];
-    const clientIp = typeof forwardedFor === 'string'
-        ? forwardedFor.split(',')[0].trim()
-        : (typeof reqHeaders['x-real-ip'] === 'string' ? reqHeaders['x-real-ip'].trim() : null);
+    const clientIp = getClientIp(req);
 
     if (clientIp && isRateLimited(clientIp)) {
+        res.setHeader('Retry-After', '60');
         return res.status(429).json({ ok: false, error: 'Rate limit exceeded' });
     }
 
@@ -71,19 +63,13 @@ module.exports = async function handler(req, res) {
         // when the shared backend is unavailable.
         if (await relayEvent(event)) return res.status(200).json({ ok: true });
 
-        const anonId = typeof body.anonId === 'string' ? body.anonId.trim().slice(0, 32) : null;
-        const type = body.type || 'visit';
-        const calcType = typeof body.calcType === 'string' ? body.calcType.trim().toLowerCase() : null;
-
-        if (anonId && /^[a-zA-Z0-9_-]{3,32}$/.test(anonId)) {
-            await statsEngine.recordVisit({ anonId, platform: 'web' });
+        // Local / KV fallback mode: enforce the same event_id deduplication as VPS ingest.
+        const result = await statsEngine.ingestWebEvent(event);
+        if (!result.ok) {
+            return res.status(503).json({ ok: false, error: 'Analytics storage unavailable' });
         }
 
-        if (type === 'calc' && calcType) {
-            await statsEngine.recordCalculation({ calcType, platform: 'web' });
-        }
-
-        return res.status(200).json({ ok: true });
+        return res.status(200).json({ ok: true, duplicate: Boolean(result.duplicate) });
     } catch (err) {
         console.warn('API /api/stats: analytics delivery failed');
         return res.status(502).json({ ok: false, error: 'Analytics delivery failed' });

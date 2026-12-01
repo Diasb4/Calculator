@@ -1,18 +1,26 @@
 // api/bot/lms.js
+const { safeErrorLabel } = require('../_lib/util.js');
 // Модуль интеграции с платформой Moodle LMS (lms.astanait.edu.kz)
 // Поддерживает как "вечные токены" экспорта календаря (iCal authtoken),
 // так и автоматическую генерацию токена из cookie MoodleSession.
 
 const statsEngine = require('../stats/engine.js');
-const { getAdminChatIds, esc, BoundedMap, sealSecret, openSecret, isSealed, hasEncryptionKey } = require('../_lib/util.js');
+const {
+    getAdminChatIds,
+    GAUHAR_CHAT_ID,
+    isGauhar,
+    esc,
+    BoundedMap,
+    sealSecret,
+    openSecret,
+    isSealed,
+    hasEncryptionKey,
+    hashCacheKey
+} = require('../_lib/util.js');
 
 const LMS_BASE_URL = 'https://lms.astanait.edu.kz';
-const GAUHAR_CHAT_ID = '1365231049';
+const { publicDispatcher, readTextLimited } = require('../_lib/public-network.js');
 const MAX_SUBSCRIBERS_LIMIT = parseInt(process.env.LMS_MAX_SUBSCRIBERS_LIMIT || process.env.MAX_SUBSCRIBERS_LIMIT || '200', 10);
-
-function isGauhar(chatId) {
-    return String(chatId).trim() === GAUHAR_CHAT_ID;
-}
 
 // In-memory fallback хранилище для serverless / тестов
 const lmsUserSessionsMemory = new BoundedMap(5000);
@@ -43,27 +51,20 @@ function getEndOfWeek(nowDate = new Date()) {
 /**
  * Проверка безопасности URL платформы LMS (защита от SSRF / intranet сканирования)
  */
-function isAllowedLmsUrl(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') return false;
+function normalizeLmsUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.length > 8192) return null;
     let urlStr = rawUrl.trim();
-    if (urlStr.startsWith('webcal://')) {
-        urlStr = 'https://' + urlStr.slice(9);
-    }
-    if (urlStr.startsWith('http://lms.astanait.edu.kz')) {
-        urlStr = 'https://' + urlStr.slice(7);
-    }
+    urlStr = urlStr.replace(/^(?:webcal|http):\/\//i, 'https://');
     try {
         const parsed = new URL(urlStr);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-            return false;
-        }
+        if (parsed.protocol !== 'https:' || parsed.hash) return null;
         // Запрет учетных данных в URL (user:pass@...)
         if (parsed.username || parsed.password) {
-            return false;
+            return null;
         }
         // Запрет нестандартных портов для LMS
-        if (parsed.port && parsed.port !== '443' && parsed.port !== '80') {
-            return false;
+        if (parsed.port) {
+            return null;
         }
         const hostname = parsed.hostname.toLowerCase();
         const allowedHosts = ['lms.astanait.edu.kz'];
@@ -71,16 +72,20 @@ function isAllowedLmsUrl(rawUrl) {
             allowedHosts.push(process.env.LMS_ALLOWED_HOST.trim().toLowerCase());
         }
         if (!allowedHosts.includes(hostname)) {
-            return false;
+            return null;
         }
         // Защита от локальных/приватных адресов и облачных метаданных
-        if (/^(?:127\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|0\.|localhost|::1)/i.test(hostname)) {
-            return false;
+        if (require('node:net').isIP(hostname.replace(/^\[|\]$/g, '')) || hostname === 'localhost' || !hostname.includes('.')) {
+            return null;
         }
-        return true;
+        return parsed.href;
     } catch {
-        return false;
+        return null;
     }
+}
+
+function isAllowedLmsUrl(rawUrl) {
+    return normalizeLmsUrl(rawUrl) !== null;
 }
 
 /**
@@ -127,6 +132,7 @@ async function canUserSubscribe(chatId, type = 'lms') {
 async function getUserLmsSession(chatId) {
     if (!chatId) return process.env.AITU_LMS_SESSION_ID || null;
     const strId = String(chatId).trim();
+    if (strId.startsWith('-')) return null;
 
     if (lmsUserSessionsMemory.has(strId)) {
         const mem = lmsUserSessionsMemory.get(strId);
@@ -153,7 +159,7 @@ async function getUserLmsSession(chatId) {
                     try {
                         statsEngine.kvCommand(['SET', key, sealSecret(clean), 'KEEPTTL']).catch(() => {});
                     } catch (err) {
-                        console.warn('getUserLmsSession: re-seal skipped:', err.message);
+                        console.warn('getUserLmsSession: re-seal skipped:', safeErrorLabel(err));
                     }
                 }
                 lmsUserSessionsMemory.set(strId, clean);
@@ -162,7 +168,7 @@ async function getUserLmsSession(chatId) {
             }
         }
     } catch (err) {
-        console.warn(`getUserLmsSession error for ${strId}:`, err.message);
+        console.warn(`getUserLmsSession error for ${strId}:`, safeErrorLabel(err));
     }
 
     // Если админ и есть дефолтная переменная
@@ -180,6 +186,7 @@ async function getUserLmsSession(chatId) {
 async function saveUserLmsSession(chatId, sessionOrUrl) {
     if (!chatId || !sessionOrUrl) return false;
     const strId = String(chatId).trim();
+    if (strId.startsWith('-')) return false;
     const clean = String(sessionOrUrl).trim();
 
     if ((clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('webcal://')) && !isAllowedLmsUrl(clean)) {
@@ -187,17 +194,19 @@ async function saveUserLmsSession(chatId, sessionOrUrl) {
         return false;
     }
 
+    const sealed = sealSecret(clean);
+
     lmsUserSessionsMemory.set(strId, clean);
     lmsSubscribersMemory.add(strId);
 
     try {
         if (typeof statsEngine.kvCommand === 'function') {
             // Сохраняем сессию на 90 дней (2592000 сек * 3)
-            await statsEngine.kvCommand(['SET', `gm:user:${strId}:lms_session`, sealSecret(clean), 'EX', 7776000]);
+            await statsEngine.kvCommand(['SET', `gm:user:${strId}:lms_session`, sealed, 'EX', 7776000]);
             await statsEngine.kvCommand(['SADD', 'gm:lms_subscribers', strId]);
         }
     } catch (err) {
-        console.warn(`saveUserLmsSession Redis error for ${strId}:`, err.message);
+        console.warn(`saveUserLmsSession Redis error for ${strId}:`, safeErrorLabel(err));
     }
 
     return true;
@@ -221,7 +230,7 @@ async function deleteUserLmsSession(chatId) {
             await statsEngine.kvCommand(['SREM', 'gm:lms_subscribers', strId]);
         }
     } catch (err) {
-        console.warn(`deleteUserLmsSession Redis error for ${strId}:`, err.message);
+        console.warn(`deleteUserLmsSession Redis error for ${strId}:`, safeErrorLabel(err));
     }
 
     return true;
@@ -245,7 +254,7 @@ async function getUserCompletedLmsEvents(chatId) {
             }
         }
     } catch (err) {
-        console.warn(`getUserCompletedLmsEvents Redis error for ${strId}:`, err.message);
+        console.warn(`getUserCompletedLmsEvents Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return result;
 }
@@ -268,7 +277,7 @@ async function markLmsEventCompleted(chatId, eventId) {
             await statsEngine.kvCommand(['SADD', `gm:user:${strId}:lms_completed`, cleanId]);
         }
     } catch (err) {
-        console.warn(`markLmsEventCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`markLmsEventCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return true;
 }
@@ -291,7 +300,7 @@ async function markAllLmsEventsCompleted(chatId, eventIds = []) {
             await statsEngine.kvCommand(['SADD', `gm:user:${strId}:lms_completed`, ...cleanIds]);
         }
     } catch (err) {
-        console.warn(`markAllLmsEventsCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`markAllLmsEventsCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return cleanIds.length;
 }
@@ -313,7 +322,7 @@ async function unmarkLmsEventCompleted(chatId, eventId) {
             await statsEngine.kvCommand(['SREM', `gm:user:${strId}:lms_completed`, cleanId]);
         }
     } catch (err) {
-        console.warn(`unmarkLmsEventCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`unmarkLmsEventCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return true;
 }
@@ -349,7 +358,7 @@ async function getAllLmsUsers() {
             }
         }
     } catch (err) {
-        console.warn('getAllLmsUsers Redis error:', err.message);
+        console.warn('getAllLmsUsers Redis error:', safeErrorLabel(err));
     }
 
     const adminIds = getAdminChatIds();
@@ -359,7 +368,7 @@ async function getAllLmsUsers() {
         }
     }
 
-    return Array.from(users).filter(Boolean);
+    return Array.from(users).filter(id => id && !id.startsWith('-'));
 }
 
 /**
@@ -367,6 +376,7 @@ async function getAllLmsUsers() {
  */
 async function generatePermanentCalendarUrl(moodleSession) {
     const cleanSession = String(moodleSession).trim().replace(/^MoodleSession=/i, '');
+    if (!/^[a-zA-Z0-9_-]{16,128}$/.test(cleanSession)) return { ok: false, error: 'Некорректный формат MoodleSession' };
     const cookieHeader = `MoodleSession=${cleanSession}`;
 
     // 1. Проверяем валидность и получаем sesskey из /calendar/export.php
@@ -375,7 +385,9 @@ async function generatePermanentCalendarUrl(moodleSession) {
             'Cookie': cookieHeader,
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
         },
-        redirect: 'manual'
+        redirect: 'manual',
+        dispatcher: publicDispatcher,
+        signal: AbortSignal.timeout(15000)
     });
 
     if (exportPageRes.status === 302 || exportPageRes.status === 303) {
@@ -383,9 +395,13 @@ async function generatePermanentCalendarUrl(moodleSession) {
         if (loc.includes('login/index.php')) {
             return { ok: false, sessionExpired: true, error: 'Сессия MoodleSession недействительна или истекла' };
         }
+        return { ok: false, error: `LMS redirected unexpectedly (${exportPageRes.status})` };
+    }
+    if (!exportPageRes.ok) {
+        return { ok: false, error: `LMS server returned status ${exportPageRes.status}` };
     }
 
-    const html = await exportPageRes.text();
+    const html = await readTextLimited(exportPageRes);
     if (html.includes('name="logintoken"') || html.includes('login-form')) {
         return { ok: false, sessionExpired: true, error: 'Сессия MoodleSession недействительна' };
     }
@@ -419,10 +435,24 @@ async function generatePermanentCalendarUrl(moodleSession) {
             'Content-Type': 'application/x-www-form-urlencoded',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
         },
-        body: formData.toString()
+        body: formData.toString(),
+        redirect: 'manual',
+        dispatcher: publicDispatcher,
+        signal: AbortSignal.timeout(15000)
     });
 
-    const resHtml = await generateRes.text();
+    if (generateRes.status === 302 || generateRes.status === 303) {
+        const loc = generateRes.headers.get('location') || '';
+        if (loc.includes('login/index.php')) {
+            return { ok: false, sessionExpired: true, error: 'Сессия MoodleSession недействительна или истекла' };
+        }
+        return { ok: false, error: `LMS redirected unexpectedly (${generateRes.status})` };
+    }
+    if (!generateRes.ok) {
+        return { ok: false, error: `LMS server returned status ${generateRes.status}` };
+    }
+
+    const resHtml = await readTextLimited(generateRes);
     const urlMatch = resHtml.match(/https:\/\/lms\.astanait\.edu\.kz\/calendar\/export_execute\.php[^\s"'<>]+/i) ||
                      resHtml.match(/webcal:\/\/[^\s"'<>]+/i);
 
@@ -430,7 +460,8 @@ async function generatePermanentCalendarUrl(moodleSession) {
         return { ok: false, error: 'Не удалось сгенерировать постоянную ссылку на календарь Moodle' };
     }
 
-    const calendarUrl = urlMatch[0].replace(/^webcal:\/\//i, 'https://').replace(/&amp;/g, '&');
+    const calendarUrl = normalizeLmsUrl(urlMatch[0].replace(/&amp;/g, '&'));
+    if (!calendarUrl || new URL(calendarUrl).pathname !== '/calendar/export_execute.php') return { ok: false, error: 'Недопустимый адрес календаря LMS' };
     return {
         ok: true,
         calendarUrl,
@@ -535,7 +566,7 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
     }
 
     let calendarUrl = String(sessionOrUrl).trim();
-    const cacheKey = calendarUrl;
+    const cacheKey = hashCacheKey(calendarUrl);
 
     if (!forceRefresh && lmsCacheMemory.has(cacheKey)) {
         const cached = lmsCacheMemory.get(cacheKey);
@@ -572,12 +603,17 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         }
     }
 
+    // Validate generated URLs as well as user input, and actually fetch the HTTPS
+    // normalization rather than merely validating a modified copy of the URL.
+    calendarUrl = normalizeLmsUrl(calendarUrl);
+    if (!calendarUrl || new URL(calendarUrl).pathname !== '/calendar/export_execute.php') return { ok: false, error: 'Недопустимый адрес календаря LMS' };
     try {
         const res = await fetch(calendarUrl, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
             },
             redirect: 'error',
+            dispatcher: publicDispatcher,
             signal: AbortSignal.timeout(5000)
         });
 
@@ -597,7 +633,7 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
             return { ok: false, error: `LMS server returned status ${res.status}` };
         }
 
-        const icalText = await res.text();
+        const icalText = await readTextLimited(res);
         if (!icalText.includes('BEGIN:VCALENDAR')) {
             if (lmsLastSuccessfulSnapshot.has(cacheKey)) {
                 const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
@@ -640,7 +676,7 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
                 staleTimestamp: snap.timestamp
             };
         }
-        return { ok: false, error: `Ошибка загрузки дедлайнов LMS: ${err.message}` };
+        return { ok: false, error: 'Не удалось загрузить дедлайны LMS. Попробуйте позже.' };
     }
 }
 
@@ -695,7 +731,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
                 `4. Отправьте боту команду:\n<code>/set_lms ВАШ_MOODLESESSION</code>\n\n` +
                 `<i>💡 Бот автоматически сгенерирует вечный токен календаря, и напоминания будут работать весь семестр без повторных вводов!</i>`;
         }
-        return `❌ <b>Ошибка загрузки дедлайнов LMS:</b>\n${result?.error || 'Неизвестная ошибка'}`;
+        return `❌ <b>Ошибка загрузки дедлайнов LMS:</b>\n${esc(result?.error || 'Неизвестная ошибка')}`;
     }
 
     let staleBanner = '';
@@ -716,7 +752,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
         let compText = staleBanner + `📋 <b>Ваши сданные задания Moodle LMS (${completed.length}):</b>\n\n`;
         for (const item of completed) {
             compText += `✅ <b>${esc(item.courseName)}</b>\n` +
-                        `• <a href="${item.link}">${esc(item.title)}</a>\n\n`;
+                        `• <a href="${esc(item.link)}">${esc(item.title)}</a>\n\n`;
         }
         compText += `<i>💡 Эти задания скрыты из списка дедлайнов и утренних напоминаний. Чтобы вернуть задание в активные, выберите его в меню ниже.</i>`;
         return compText;
@@ -724,7 +760,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
 
     let assignments = (result.activeAcademicEvents !== undefined)
         ? result.activeAcademicEvents
-        : (result.academicEvents || []);
+        : (result.academicEvents || []).filter(e => !e.isCompleted);
 
     if (targetCourse) {
         const cleanTarget = String(targetCourse).trim().toLowerCase();
@@ -733,7 +769,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
 
     if (assignments.length === 0) {
         if (targetCourse) {
-            return staleBanner + `ℹ️ <b>По предмету «${targetCourse}» активных дедлайнов не найдено!</b> 🥳`;
+            return staleBanner + `ℹ️ <b>По предмету «${esc(targetCourse)}» активных дедлайнов не найдено!</b> 🥳`;
         }
         if (result.completedCount && result.completedCount > 0) {
             if (isGauharUser) {
@@ -752,8 +788,13 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
 
     // Режим текущей недели (по умолчанию)
     if (viewMode === 'week' && !targetCourse) {
-        const endOfWeek = getEndOfWeek();
-        const weekAssignments = assignments.filter(e => new Date(e.dueDate) <= endOfWeek);
+        const now = new Date();
+        const endOfWeek = getEndOfWeek(now);
+        const weekAssignments = assignments.filter(e => {
+            if (e.isPast) return false;
+            const due = new Date(e.dueDate);
+            return !Number.isNaN(due.getTime()) && due >= now && due <= endOfWeek;
+        });
 
         if (weekAssignments.length === 0) {
             let emptyWeekMsg = isGauharUser
@@ -809,7 +850,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
                 }
 
                 const icon = item.isQuiz ? '📝' : '📌';
-                text += `${icon} <b>${esc(item.courseName)}</b> — <a href="${item.link}">${esc(item.title)}</a>\n` +
+                text += `${icon} <b>${esc(item.courseName)}</b> — <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                         `⏰ До <b>${astanaTime}</b> (${badge})\n\n`;
             }
         }
@@ -853,7 +894,7 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
 
         const icon = item.isQuiz ? '📝' : '📌';
         text += `${icon} <b>${esc(item.courseName)}</b>\n` +
-                `👉 <a href="${item.link}">${esc(item.title)}</a>\n` +
+                `👉 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                 `⏰ Дедлайн: <b>${astanaTime}</b> (${badge})\n\n`;
     }
 

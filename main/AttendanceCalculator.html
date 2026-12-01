@@ -14,13 +14,7 @@
     <link rel="stylesheet" href="../style/navbarResponsive.css">
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
-    <script>
-        window.dataLayer = window.dataLayer || [];
-        function gtag() { dataLayer.push(arguments); }
-        gtag('js', new Date());
-
-        gtag('config', 'G-4DVBKX599T');
-    </script>
+<script src="../js/ga-init.js"></script>
 </head>
 
 <body>
@@ -53,7 +47,7 @@
             <input type="number" id="alreadyMissed" data-translate="att_missed_input_placeholder" data-translate-type="placeholder" min="0" max="200" placeholder="Например: 2">
         </div> 
 
-        <button onclick="calculateAttendance()" data-translate="calculate_btn">Рассчитать</button>
+        <button id="calculate-attendance" data-translate="calculate_btn">Рассчитать</button>
 
         <div class="warning-text" data-translate="warning_text">
             Важно: Списывание ведёт к отчислению!
@@ -65,13 +59,14 @@
     <footer>
         <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
-        <div class="easter-egg" onclick="revealSecret()" title="ssshhh..." role="button" aria-label="Secret"></div>
+        <div class="easter-egg" data-action="reveal-secret" title="ssshhh..." role="button" aria-label="Secret"></div>
     </footer>
 
     <script src="../js/language.js"></script>
     <script src="../js/localization.js"></script>
     <script src="../js/att.js"></script>
     <script src="../js/analytics.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
 </body>
 
 </html>

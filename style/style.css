@@ -1,4 +1,6 @@
 /* style.css - GradeMaster Unified Modern Design System (Linear / Apple Minimalist) */
+.site-support-link { margin: 24px auto; text-align: center; }
+.site-support-link a { color: var(--text-muted); font-size: 13px; text-underline-offset: 4px; }
 
 :root {
     color-scheme: light;
@@ -427,6 +429,48 @@ body.dark-mode .bot-banner {
 
 .bot-banner:hover .bot-banner-arrow {
     transform: translateX(4px);
+}
+
+.support-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 auto 24px;
+    padding: 7px 14px;
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px solid rgba(245, 158, 11, 0.24);
+    border-radius: var(--radius-full);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast), color var(--transition-fast);
+}
+
+.support-strip:hover {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: var(--text-main);
+    transform: translateY(-1px);
+}
+
+body.dark-mode .support-strip {
+    background: rgba(245, 158, 11, 0.1);
+    border-color: rgba(251, 191, 36, 0.26);
+}
+
+.support-strip-arrow {
+    color: #d97706;
+    font-weight: 700;
+    transition: transform var(--transition-fast);
+}
+
+body.dark-mode .support-strip-arrow {
+    color: #fbbf24;
+}
+
+.support-strip:hover .support-strip-arrow {
+    transform: translateX(3px);
 }
 
 h1 {

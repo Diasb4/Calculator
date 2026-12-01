@@ -10,6 +10,9 @@ const statsEngine = require('../stats/engine.js');
 const { setTimeout: delay } = require('node:timers/promises');
 const { safeCompare, getBotToken, getAdminChatIds, isProduction, esc, BoundedMap } = require('../_lib/util.js');
 const { callTelegram, sendText, TelegramError } = require('../_lib/telegram.js');
+const { getBotSupportResponse } = require('../_lib/support.js');
+const { protectApi } = require('../_lib/security.js');
+const { claimTelegramUpdate } = require('../_lib/replay.js');
 
 const WEBAPP_URL = process.env.WEBAPP_URL || 'https://calculator-not-404.vercel.app';
 
@@ -312,6 +315,7 @@ function formatBroadcastContent(rawText) {
 function isAdmin(chatId) {
     if (!chatId) return false;
     const strId = String(chatId).trim();
+    if (!/^\d+$/.test(strId) || Number(strId) <= 0) return false;
     return getAdminChatIds().includes(strId);
 }
 
@@ -362,19 +366,12 @@ function getCalculatorsInlineKeyboard() {
     return {
         inline_keyboard: [
             [
-                { text: 'Оценка (РегМид/Энд)', callback_data: 'wiz_total' },
-                { text: 'GPA триместра', callback_data: 'wiz_gpa' }
+                { text: '📊 Итоговая оценка', callback_data: 'wiz_total' },
+                { text: '🎓 GPA триместра', callback_data: 'wiz_gpa' }
             ],
             [
-                { text: 'Общий GPA (Кумулятив)', callback_data: 'wiz_cgpa' },
-                { text: 'Посещаемость', callback_data: 'wiz_att' }
-            ],
-            [
-                { text: 'Конвертер % в GPA', callback_data: 'wiz_conv' },
-                { text: 'Написать админу', callback_data: 'wiz_feed' }
-            ],
-            [
-                { text: '🍪 Инструкция: как подключить куки', callback_data: 'wiz_cookie_guide' }
+                { text: '📋 Посещаемость', callback_data: 'wiz_att' },
+                { text: '☕ Поддержать', callback_data: 'wiz_support' }
             ]
         ]
     };
@@ -395,8 +392,8 @@ function percentageToGradeInfo(percentage) {
     if (p >= 70) return { gpa: 2.33, letter: 'C+', ects: 'D', desc: 'Удовлетворительно (Average)', status: 'warning', emoji: '⚠️' };
     if (p >= 65) return { gpa: 2.00, letter: 'C', ects: 'E', desc: 'Удовлетворительно (Fair)', status: 'warning', emoji: '⚠️' };
     if (p >= 60) return { gpa: 1.67, letter: 'C-', ects: 'E', desc: 'Удовлетворительно (Passing)', status: 'warning', emoji: '⚠️' };
-    if (p >= 55) return { gpa: 1.33, letter: 'D+', ects: 'FX', desc: 'Удовлетворительно (Poor)', status: 'warning', emoji: '⚠️' };
-    if (p >= 50) return { gpa: 1.00, letter: 'D', ects: 'FX', desc: 'Минимально зачтено (Barely Passing)', status: 'warning', emoji: '⚠️' };
+    if (p >= 55) return { gpa: 1.33, letter: 'D+', ects: 'E', desc: 'Удовлетворительно (Poor)', status: 'warning', emoji: '⚠️' };
+    if (p >= 50) return { gpa: 1.00, letter: 'D', ects: 'E', desc: 'Минимально зачтено (Barely Passing)', status: 'warning', emoji: '⚠️' };
     return { gpa: 0.00, letter: 'F', ects: 'F', desc: 'Неудовлетворительно / Летник', status: 'danger', emoji: '❌' };
 }
 
@@ -415,12 +412,24 @@ function pickEvil(category, options) {
     return options[idx];
 }
 
+// Проверка, является ли ответ калькулятора ошибкой валидации ввода (а не расчётным вердиктом)
+function isReportValidationError(report) {
+    if (typeof report !== 'string' || !report.trim()) return true;
+    return /^❌\s*(?:<b>(?:Ошибка|Введите|Укажите|Не удалось|Недостаточно)|Некорректный|Общее количество)/.test(report.trim());
+}
+
+function calcRequiredFinal(target, regScore) {
+    return Math.ceil(Number(((target - regScore) / 0.4).toFixed(6)));
+}
+
 // 1. Калькулятор итоговой оценки
 function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = false) {
-    regmid = parseFloat(regmid);
-    regend = parseFloat(regend);
+    const rawRm = (regmid === null || regmid === undefined) ? '' : String(regmid).trim();
+    const rawRe = (regend === null || regend === undefined) ? '' : String(regend).trim();
+    regmid = rawRm === '' ? NaN : Number(rawRm);
+    regend = rawRe === '' ? NaN : Number(rawRe);
 
-    if (isNaN(regmid) || isNaN(regend) || regmid < 0 || regmid > 100 || regend < 0 || regend > 100) {
+    if (!Number.isFinite(regmid) || !Number.isFinite(regend) || regmid < 0 || regmid > 100 || regend < 0 || regend > 100) {
         return '❌ <b>Ошибка:</b> Оценки бывают от 0 до 100, а не от минус бесконечности до небес. Ты точно студент AITU?\n<i>Пример:</i> <code>80 85</code> или <code>80 85 90</code>';
     }
 
@@ -445,8 +454,8 @@ function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = 
 
     // Если введен файнал
     if (finalGrade !== null && finalGrade !== undefined && String(finalGrade).trim() !== '') {
-        const finalVal = parseFloat(finalGrade);
-        if (isNaN(finalVal) || finalVal < 0 || finalVal > 100) {
+        const finalVal = Number(String(finalGrade).trim());
+        if (!Number.isFinite(finalVal) || finalVal < 0 || finalVal > 100) {
             return '❌ <b>Ошибка:</b> Оценка за файнал должна быть числом от 0 до 100.';
         }
 
@@ -512,9 +521,10 @@ function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = 
     }
 
     // Прогноз на файнал (если файнал еще не сдан)
-    const minPass = Math.max(50, Math.ceil((50 - (regterm * 0.6)) / 0.4));
-    const minRegular = Math.ceil((70 - (regterm * 0.6)) / 0.4);
-    const minHigh = Math.ceil((90 - (regterm * 0.6)) / 0.4);
+    const regScore = regterm * 0.6;
+    const minPass = Math.max(50, calcRequiredFinal(50, regScore));
+    const minRegular = calcRequiredFinal(70, regScore);
+    const minHigh = calcRequiredFinal(90, regScore);
 
     let report = `🔮 <b>Прогноз на экзамен:</b>\n\n` +
         `• <b>Ваш РегТерм:</b> <code>${regterm.toFixed(2)}</code> (РМ: ${regmid} | РЭ: ${regend})\n\n` +
@@ -603,23 +613,43 @@ function calculateGPAReport(inputStr, isGauharUser = false) {
         let grade = null;
         let credits = null;
 
-        // Check if any token is a letter grade (A, B+, etc.)
-        for (const token of tokens) {
-            const up = token.toUpperCase();
-            if (letterMap[up]) {
-                gradeInfo = letterMap[up];
-                grade = gradeInfo.percent;
+        // Parse trailing standalone numeric tokens first so single-letter course names like "C 85 3" do not collide with letterMap
+        const scorePart = item.includes(':') ? item.slice(item.lastIndexOf(':') + 1).trim() : item;
+        const scoreTokens = scorePart.split(/\s+/).filter(Boolean);
+        const trailingNums = [];
+        for (let t = scoreTokens.length - 1; t >= 0; t--) {
+            if (/^-?\d+(?:\.\d+)?%?$/.test(scoreTokens[t])) {
+                trailingNums.unshift(Number(scoreTokens[t].replace(/%$/, '')));
+            } else {
                 break;
             }
         }
 
-        const nums = item.match(/\d+(?:\.\d+)?/g);
-        if (gradeInfo && nums && nums.length >= 1) {
-            credits = parseFloat(nums[nums.length - 1]);
-        } else if (nums && nums.length >= 2) {
-            credits = parseFloat(nums[nums.length - 1]);
-            grade = parseFloat(nums[nums.length - 2]);
+        if (trailingNums.length >= 2) {
+            credits = trailingNums[trailingNums.length - 1];
+            grade = trailingNums[trailingNums.length - 2];
             gradeInfo = percentageToGradeInfo(grade);
+        } else {
+            const nums = (scorePart.match(/(?:^|[\s,;:])(-?\d+(?:\.\d+)?)(?=%?(?:$|[\s,;:]))/g) || [])
+                .map(s => Number(s.replace(/^[\s,;:]+/, '')));
+
+            if (nums.length >= 2) {
+                credits = nums[nums.length - 1];
+                grade = nums[nums.length - 2];
+                gradeInfo = percentageToGradeInfo(grade);
+            } else if (nums.length === 1) {
+                // Check if a token before the credits token is a letter grade (A, B+, C, etc.)
+                const candidateTokens = trailingNums.length === 1 ? scoreTokens.slice(0, -1) : tokens;
+                for (let t = candidateTokens.length - 1; t >= 0; t--) {
+                    const up = candidateTokens[t].toUpperCase();
+                    if (letterMap[up]) {
+                        gradeInfo = letterMap[up];
+                        grade = gradeInfo.percent;
+                        credits = nums[0];
+                        break;
+                    }
+                }
+            }
         }
 
         if (grade === null || credits === null || isNaN(grade) || isNaN(credits)) {
@@ -718,16 +748,35 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
             if (/Register\s*Midterm/i.test(allLines[i])) rmIndices.push(i);
         }
 
+        const registerLineRegex = /Register\s*(?:Midterm|Endterm|Term|Final)/i;
         const blocks = [];
         for (let k = 0; k < rmIndices.length; k++) {
-            const start = (k === 0) ? 0 : Math.max(0, rmIndices[k] - 5);
-            const end = (k === rmIndices.length - 1) ? allLines.length : Math.max(0, rmIndices[k + 1] - 5);
+            let start = 0;
+            if (k > 0) {
+                start = rmIndices[k - 1] + 1;
+                for (let j = rmIndices[k] - 1; j > rmIndices[k - 1]; j--) {
+                    if (registerLineRegex.test(allLines[j])) {
+                        start = j + 1;
+                        break;
+                    }
+                }
+            }
+            let end = allLines.length;
+            if (k < rmIndices.length - 1) {
+                end = rmIndices[k + 1];
+                for (let j = rmIndices[k + 1] - 1; j > rmIndices[k]; j--) {
+                    if (registerLineRegex.test(allLines[j])) {
+                        end = j + 1;
+                        break;
+                    }
+                }
+            }
             blocks.push(allLines.slice(start, end).join('\n'));
         }
 
         for (const block of blocks) {
-            const rmMatch = block.match(/Register\s*Midterm\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
-            const reMatch = block.match(/Register\s*Endterm\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
+            const rmMatch = block.match(/Register\s*Midterm\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
+            const reMatch = block.match(/Register\s*Endterm\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
             if (!rmMatch && !reMatch) continue;
 
             const teacherMatch = block.match(/Teacher\s*[:\-]\s*([^\r\n]+)/i);
@@ -758,8 +807,8 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
 
             const rm = rmMatch ? parseFloat(rmMatch[1]) : 0;
             const re = reMatch ? parseFloat(reMatch[1]) : 0;
-            const rfMatch = block.match(/Register\s*Final\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
-            const fn = (rfMatch && parseFloat(rfMatch[1]) > 0) ? parseFloat(rfMatch[1]) : null;
+            const rfMatch = block.match(/Register\s*Final\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
+            const fn = (rfMatch && parseFloat(rfMatch[1]) !== 0) ? parseFloat(rfMatch[1]) : null;
 
             subjects.push({
                 name: name ? (teacher ? `${name} (${teacher})` : name) : 'Subject',
@@ -776,16 +825,32 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
 
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
-            const nums = line.match(/\d+(?:\.\d+)?/g);
-            if (!nums || nums.length < 2) {
+            const colonIdx = line.lastIndexOf(':');
+            const hasColon = colonIdx !== -1;
+            const scoreSegment = hasColon ? line.slice(colonIdx + 1) : line;
+            const tokenMatches = [...scoreSegment.matchAll(/(?:^|[\s,;:])(-?\d+(?:\.\d+)?)(?=$|[\s,;:])/g)];
+
+            if (tokenMatches.length < 2) {
                 return `❌ <b>Ошибка в строке #${i + 1} («${esc(line)}»):</b>\nНужно указать хотя бы 2 числа (РегМид и РегЭнд). Пример: <code>Математика 80 85</code>`;
             }
 
-            const rm = parseFloat(nums[0]);
-            const re = parseFloat(nums[1]);
-            const fn = nums.length >= 3 ? parseFloat(nums[2]) : null;
+            // «Calculus 2 80 85»: одиночная цифра 1–9 перед двумя оценками — часть названия предмета,
+            // а не РегМид (РегМид < 10 — это заведомо недопуск, так пишут крайне редко). Для явности можно использовать «Название: 80 85».
+            const looksLikeNumberedName = !hasColon && tokenMatches.length === 3 && /^[1-9]$/.test(tokenMatches[0][1]);
+            const trailingMatches = tokenMatches.length >= 3 && !looksLikeNumberedName ? tokenMatches.slice(-3) : tokenMatches.slice(-2);
+            const nums = trailingMatches.map(m => Number(m[1]));
+            const rm = nums[0];
+            const re = nums[1];
+            const fn = nums.length >= 3 ? nums[2] : null;
 
-            let name = line.replace(/\d+(?:\.\d+)?/g, '').replace(/[:,\-]/g, '').trim();
+            let name = '';
+            if (hasColon) {
+                name = line.slice(0, colonIdx).trim();
+            } else {
+                const firstNumMatch = trailingMatches[0];
+                const prefixEnd = (firstNumMatch.index || 0) + (firstNumMatch[0].length - firstNumMatch[1].length);
+                name = line.slice(0, prefixEnd).replace(/[:,\-\s]+$/, '').trim();
+            }
             if (!name) name = `Предмет ${i + 1}`;
 
             subjects.push({ name, regmid: rm, regend: re, final: fn });
@@ -837,8 +902,8 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
             need70 = final;
             need90 = final;
         } else {
-            need70 = Math.max(50, Math.ceil((70 - regScore) / 0.4));
-            need90 = Math.max(50, Math.ceil((90 - regScore) / 0.4));
+            need70 = Math.max(50, calcRequiredFinal(70, regScore));
+            need90 = Math.max(50, calcRequiredFinal(90, regScore));
 
             function getP(target) {
                 if (target > 100) return 0.0;
@@ -900,8 +965,8 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
         if (!item.isAdmitted) {
             report += `❌ <b>${idx + 1}. ${esc(item.name)}:</b> РМ ${item.regmid}, РЭ ${item.regend} ➔ 🚫 <b>Недопуск (${item.blockedReason})</b>\n`;
         } else if (item.final !== null) {
-            const passIcon = item.total >= 70 ? '✅' : '⚠️';
-            report += `${passIcon} <b>${idx + 1}. ${esc(item.name)}:</b> Итог: <b>${item.total.toFixed(1)}</b> (Файнал: ${item.final})\n`;
+            const passIcon = (item.final >= 50 && item.total >= 70) ? '✅' : (item.final < 50 ? '❌' : '⚠️');
+            report += `${passIcon} <b>${idx + 1}. ${esc(item.name)}:</b> Итог: <b>${item.total.toFixed(1)}</b> (Файнал: ${item.final})${item.final < 50 ? ' [FX]' : ''}\n`;
         } else {
             const n70 = item.need70 > 100 ? '❌ >100' : `${item.need70}`;
             const n90 = item.need90 > 100 ? '—' : `${item.need90}`;
@@ -934,13 +999,24 @@ function calculateCumulativeGPAReport(inputStr, isGauharUser = false) {
 
     for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        const nums = item.match(/\d+(?:\.\d+)?/g);
+        const tokens = item.split(/\s+/).filter(Boolean);
+        const trailingNums = [];
+        for (let t = tokens.length - 1; t >= 0; t--) {
+            if (/^-?\d+(?:\.\d+)?$/.test(tokens[t])) {
+                trailingNums.unshift(Number(tokens[t]));
+            } else {
+                break;
+            }
+        }
+        const nums = trailingNums.length >= 2
+            ? trailingNums
+            : (item.match(/(?:^|[\s:;,])(-?\d+(?:\.\d+)?)(?=$|[\s:;,])/g) || []).map(s => Number(s.replace(/^[\s:;,]+/, '')));
         if (!nums || nums.length < 2) {
             return `❌ <b>Ошибка в триместре #${i + 1} («${esc(item)}»):</b>\nУкажите GPA (0.0-4.0) и кредиты. Пример: <code>3.67 18</code>`;
         }
 
-        const credits = parseFloat(nums[nums.length - 1]);
-        const gpa = parseFloat(nums[nums.length - 2]);
+        const credits = nums[nums.length - 1];
+        const gpa = nums[nums.length - 2];
 
         if (isNaN(gpa) || gpa < 0 || gpa > 4.0) {
             return `❌ <b>Ошибка:</b> GPA в триместре #${i + 1} должен быть от 0.0 до 4.0 (получено: ${gpa}).`;
@@ -973,14 +1049,18 @@ function calculateCumulativeGPAReport(inputStr, isGauharUser = false) {
 
 // 4. Калькулятор посещаемости
 function calculateAttendanceReport(lessonsPerWeek, alreadyMissed = 0, isGauharUser = false) {
-    const lessons = parseFloat(lessonsPerWeek);
-    if (isNaN(lessons) || lessons < 1 || lessons > 20 || !Number.isInteger(lessons)) {
+    const rawLessons = lessonsPerWeek === undefined || lessonsPerWeek === null ? '' : String(lessonsPerWeek).trim();
+    const lessons = rawLessons === '' ? NaN : Number(rawLessons);
+    if (!Number.isFinite(lessons) || lessons < 1 || lessons > 20 || !Number.isInteger(lessons)) {
         return '❌ <b>Ошибка:</b> Количество пар в неделю должно быть целым числом от 1 до 20.\n<i>Пример:</i> <code>/att 3</code> или <code>/att 3 2</code> (где 2 — уже пропущено)';
     }
 
-    const missed = parseFloat(alreadyMissed) || 0;
-    if (isNaN(missed) || missed < 0 || !Number.isInteger(missed)) {
-        return '❌ <b>Ошибка:</b> Количество пропущенных пар должно быть неотрицательным целым числом.';
+    const rawMissed = (alreadyMissed === undefined || alreadyMissed === null || String(alreadyMissed).trim() === '')
+        ? '0'
+        : String(alreadyMissed).trim();
+    const missed = Number(rawMissed);
+    if (!Number.isFinite(missed) || missed < 0 || missed > 200 || !Number.isInteger(missed)) {
+        return '❌ <b>Ошибка:</b> Количество пропущенных пар должно быть целым числом от 0 до 200.';
     }
 
     const totalLessons = lessons * ATTENDANCE_WEEKS;
@@ -1002,7 +1082,7 @@ function calculateAttendanceReport(lessonsPerWeek, alreadyMissed = 0, isGauharUs
     }
 
     let statusHeader = '';
-    if (missed > allowedAbsences || currentPercent >= 30) {
+    if (missed > allowedAbsences || currentPercent > 30) {
         statusHeader = pickEvil('att_danger', [
             '🚨 <b>Критический лимит превышен (недопуск к экзамену).</b>\nМеньше надо было листать мемы — автоматический летник.',
             '🚨 <b>Критический лимит превышен (недопуск к экзамену).</b>\nСиллабус стоило хотя бы открыть. Увидимся на ретейке!',
@@ -1211,7 +1291,7 @@ function parseNaturalLanguageAcademicQuery(rawText, isGauharUser = false) {
 
     // Иначе вопрос вида "Сколько надо на файнале..."
     if (target !== null) {
-        const needed = Math.ceil((target - (regterm * 0.6)) / 0.4);
+        const needed = calcRequiredFinal(target, regterm * 0.6);
         const finalNeeded = Math.max(50, needed); // минимум 50 в AITU
 
         let gauharTroll = '';
@@ -1269,7 +1349,7 @@ function getFoolproofHelpText(isGauharUser = false) {
         `• <code>/lms</code> — дедлайны Moodle LMS\n` +
         `• <code>/quizzes</code> — тесты AITU Learn\n` +
         `• <code>/cookie</code> — как подключить напоминания\n\n` +
-        `💬 <b>Поддержка:</b> кнопка «Отзыв / Поддержка» в меню.`;
+        `💬 <b>Поддержка:</b> кнопка «Отзыв / Поддержка» в меню или <code>/support</code> / <code>/donate</code>.`;
 }
 
 function getCookieGuideText(isGauharUser = false) {
@@ -1621,12 +1701,35 @@ async function handleCallbackQuery(cq) {
     if (!cq || !cq.data) return;
 
     const chatId = cq.message?.chat?.id || cq.from?.id;
-    if (chatId) {
+    const chatType = cq.message?.chat?.type;
+    const isGroup = chatType === 'group' || chatType === 'supergroup';
+    const data = cq.data;
+
+    // IDOR protection: in private chats, callback sender must match chat owner
+    if (chatType === 'private' && cq.from?.id && String(cq.from.id) !== String(chatId)) {
+        return answerCallbackQuery(cq.id, 'Доступ запрещён.', true);
+    }
+
+    // Group isolation: personal sessions, deadlines, quizzes and admin actions require private chat
+    if (isGroup && /^(adm_|user_|mark_|unmark_|lms_|course_|done_)/.test(data)) {
+        return answerCallbackQuery(cq.id, 'Эта функция доступна только в личном чате с ботом.', true);
+    }
+
+    const senderId = cq.from?.id ? String(cq.from.id) : String(chatId);
+    const sessionKey = isGroup ? `${chatId}:${senderId}` : String(chatId);
+    const actorId = cq.from?.id || chatId;
+    if (!isGroup && chatId) {
         recordBotUser(chatId).catch(() => { });
     }
+    if (cq.from?.id) {
+        recordBotUser(cq.from.id).catch(() => { });
+    }
+    if (actorId) {
+        const anonId = statsEngine.anonymizeUserId(actorId);
+        await statsEngine.recordVisit({ anonId, platform: 'bot' }).catch(() => { });
+    }
     const messageId = cq.message?.message_id;
-    const data = cq.data;
-    const session = getSession(chatId);
+    const session = getSession(sessionKey);
 
     // Не гасим уведомление сразу, если обработчик отправляет свой тост (например, "✅ Задание отмечено")
     const hasCustomToast = data.startsWith('mark_') || data.startsWith('unmark_') ||
@@ -1692,7 +1795,7 @@ async function handleCallbackQuery(cq) {
             await sendMessage(chatId, '⏳ Запускаю тестовую проверку напоминаний по квизам...');
             const result = await aitu.getUpcomingQuizzes();
             if (!result.ok) {
-                return sendMessage(chatId, '❌ Ошибка: ' + result.error);
+                return sendMessage(chatId, '❌ Ошибка: ' + esc(result.error));
             }
             const urgent = result.quizzes.filter(q => !q.isPast && q.diffDays <= 3);
             if (urgent.length === 0) {
@@ -1708,7 +1811,7 @@ async function handleCallbackQuery(cq) {
                     hour: '2-digit',
                     minute: '2-digit'
                 }).format(dateObj);
-                alertMsg += `📚 <b>${item.courseName}</b>\n📝 <a href="${item.link}">${item.title}</a>\n⏰ Дедлайн: <b>${astanaTime}</b> (осталось ${item.diffDays} дн.)\n\n`;
+                alertMsg += `📚 <b>${esc(item.courseName)}</b>\n📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n⏰ Дедлайн: <b>${astanaTime}</b> (осталось ${item.diffDays} дн.)\n\n`;
             }
             return sendMessage(chatId, alertMsg, { disable_web_page_preview: true });
         }
@@ -1796,6 +1899,15 @@ async function handleCallbackQuery(cq) {
             ? `💬 <b>Служба поддержки и отзывов:</b>\n\nГаухар, ты точно хотела написать разработчику или случайно забыла, куда нажимала? 😉 Пиши свой вопрос или идею — создатель бота всё равно прочитает первым! 🫡`
             : `💬 <b>Служба поддержки и отзывов:</b>\n\nНапишите ваше предложение, вопрос или сообщение об ошибке. Администратор получит его и ответит вам!`;
         return sendMessage(chatId, feedText, { reply_markup: getCancelKeyboard() });
+    }
+
+    if (data === 'wiz_support') {
+        await statsEngine.recordFinancialEvent({ finAction: 'support_view', platform: 'bot' }).catch(() => { });
+        const supportReply = getBotSupportResponse();
+        return sendMessage(chatId, supportReply.text, {
+            ...(supportReply.reply_markup ? { reply_markup: supportReply.reply_markup } : {}),
+            disable_web_page_preview: true
+        });
     }
 
     if (data === 'wiz_cookie_guide' || data === 'show_cookie_guide') {
@@ -2492,7 +2604,7 @@ async function executeSetLms(chatId, val, isGauharUser) {
             disable_web_page_preview: true
         });
     } else {
-        return sendMessage(chatId, '⚠️ <b>Ошибка подключения к LMS:</b> ' + testRes.error + '\n\nУбедитесь, что скопировали корректную ссылку на экспорт календаря или актуальное значение <code>MoodleSession</code> из lms.astanait.edu.kz.', {
+        return sendMessage(chatId, '⚠️ <b>Ошибка подключения к LMS:</b> ' + esc(testRes.error) + '\n\nУбедитесь, что скопировали корректную ссылку на экспорт календаря или актуальное значение <code>MoodleSession</code> из lms.astanait.edu.kz.', {
             reply_markup: getMainKeyboard(chatId)
         });
     }
@@ -2526,7 +2638,7 @@ async function executeSetLearnCookie(chatId, cookieVal, isGauharUser) {
             disable_web_page_preview: true
         });
     } else {
-        return sendMessage(chatId, '⚠️ <b>Ошибка проверки сессии:</b> ' + testRes.error + '\n\nУбедитесь, что вы скопировали актуальный <code>sessionid</code> из браузера после входа в learn.astanait.edu.kz.', {
+        return sendMessage(chatId, '⚠️ <b>Ошибка проверки сессии:</b> ' + esc(testRes.error) + '\n\nУбедитесь, что вы скопировали актуальный <code>sessionid</code> из браузера после входа в learn.astanait.edu.kz.', {
             reply_markup: getMainKeyboard(chatId)
         });
     }
@@ -2556,25 +2668,17 @@ async function handleMessage(msg) {
         userSessions.delete(String(id === chatId ? sessionKey : id));
     }
 
-    if (!isGroup) {
-        recordBotUser(chatId).catch(() => { });
-    }
-    if (msg.from?.id) {
-        recordBotUser(msg.from.id).catch(() => { });
-    }
-
-    const anonId = statsEngine.anonymizeUserId(msg.from?.id || chatId);
-    await statsEngine.recordVisit({ anonId, platform: 'bot' }).catch(() => { });
-
     let isAddressedToBot = !isGroup;
     let isReplyToBot = false;
     let isMentioned = false;
+    let botInfo = null;
+    let botUserLower = '';
 
     let text = String(msg.text).trim().slice(0, 4096);
 
     if (isGroup) {
-        const botInfo = await getBotInfo();
-        const botUserLower = (botInfo.username || '').toLowerCase();
+        botInfo = await getBotInfo();
+        botUserLower = (botInfo.username || '').toLowerCase();
         const botId = botInfo.id ? String(botInfo.id) : null;
 
         // 1. Reply to our bot's message
@@ -2629,6 +2733,19 @@ async function handleMessage(msg) {
         if (!isAddressedToBot) {
             return;
         }
+    }
+
+    if (!isGroup) {
+        recordBotUser(chatId).catch(() => { });
+    }
+    if (msg.from?.id) {
+        recordBotUser(msg.from.id).catch(() => { });
+    }
+
+    const anonId = statsEngine.anonymizeUserId(msg.from?.id || chatId);
+    await statsEngine.recordVisit({ anonId, platform: 'bot' }).catch(() => { });
+
+    if (isGroup) {
 
         // Strip bot username mention from text
         if (botUserLower) {
@@ -2640,6 +2757,18 @@ async function handleMessage(msg) {
         // Strip bot username from slash commands: /calc@aitugrademaster_bot -> /calc
         if (text.startsWith('/')) {
             text = text.replace(/^(\/[a-zA-Z0-9_]+)@\w+bot/i, '$1').trim();
+        }
+
+        // Block personal/admin commands in group chats and delete messages containing secrets
+        const groupCmd = text.split(/\s+/)[0].toLowerCase();
+        if (/^\/(set_cookie|set_lms|sync_lms)$/.test(groupCmd)) {
+            if (msg.message_id) {
+                await apiCall('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => { });
+            }
+            return sendMessage(chatId, '🔒 Подключение личных сессий доступно только в личном чате с ботом.');
+        }
+        if (/^\/(cookie|del_lms|logout|lms|quizzes|aitu|all_deadlines|all_quizzes|courses|done|admin|stats|broadcast|reply)$/.test(groupCmd)) {
+            return sendMessage(chatId, '🔒 Эта команда доступна только в личном чате с ботом.');
         }
 
         // If the user only tagged the bot with no other text
@@ -3081,7 +3210,7 @@ async function handleMessage(msg) {
         await sendMessage(chatId, '⏳ Запускаю тестовую проверку напоминаний по квизам...');
         const result = await aitu.getUpcomingQuizzes();
         if (!result.ok) {
-            return sendMessage(chatId, '❌ Ошибка: ' + result.error);
+            return sendMessage(chatId, '❌ Ошибка: ' + esc(result.error));
         }
         const urgent = result.quizzes.filter(q => !q.isPast && q.diffDays <= 3);
         if (urgent.length === 0) {
@@ -3097,7 +3226,7 @@ async function handleMessage(msg) {
                 hour: '2-digit',
                 minute: '2-digit'
             }).format(dateObj);
-            alertMsg += '📚 <b>' + item.courseName + '</b>\n📝 <a href="' + item.link + '">' + item.title + '</a>\n⏰ Дедлайн: <b>' + astanaTime + '</b> (осталось ' + item.diffDays + ' дн.)\n\n';
+            alertMsg += '📚 <b>' + esc(item.courseName) + '</b>\n📝 <a href="' + esc(item.link) + '">' + esc(item.title) + '</a>\n⏰ Дедлайн: <b>' + astanaTime + '</b> (осталось ' + item.diffDays + ' дн.)\n\n';
         }
         return sendMessage(chatId, alertMsg, { disable_web_page_preview: true });
     }
@@ -3136,6 +3265,16 @@ async function handleMessage(msg) {
     if (text === '/help' || text === 'Инструкция' || text === '❓ Понятная инструкция') {
         return sendMessage(chatId, getFoolproofHelpText(isGauharUser), {
             reply_markup: getCalculatorsInlineKeyboard()
+        });
+    }
+
+    // 2.0.5. /support или /donate (Tip Jar — добровольная поддержка)
+    if (text === '/support' || text === '/donate') {
+        await statsEngine.recordFinancialEvent({ finAction: 'support_view', platform: 'bot' }).catch(() => { });
+        const supportReply = getBotSupportResponse();
+        return sendMessage(chatId, supportReply.text, {
+            ...(supportReply.reply_markup ? { reply_markup: supportReply.reply_markup } : {}),
+            disable_web_page_preview: true
         });
     }
 
@@ -3254,7 +3393,7 @@ async function handleMessage(msg) {
     }
 
     if (text === 'Кумулятивный GPA' || text === '📈 Кумулятивный GPA') {
-        session.step = 'cum_input';
+        session.step = 'cgpa_input';
         session.data = {};
         return sendMessage(chatId, `<b>Кумулятивный GPA:</b>\n\nОтправь GPA и количество кредитов за каждый триместр через запятую.\n<b>Формат:</b> <code>GPA Кредиты</code>\n\n<i>Пример:</i> <code>3.5 15, 3.8 20, 3.2 18</code>`, { reply_markup: getCancelKeyboard() });
     }
@@ -3286,22 +3425,28 @@ async function handleMessage(msg) {
         if (parts.length < 2) {
             return sendMessage(chatId, '❌ <b>Недостаточно данных.</b>\n<i>Формат:</i> <code>/calc РегМид РегЭнд [Файнал]</code>\n<i>Пример:</i> <code>/calc 80 85</code> или <code>/calc 80 85 90</code>');
         }
-        await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
         const res = calculateGradeReport(parts[0], parts[1], parts[2], isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
     if (text === '/gpa' || text.startsWith('/gpa ')) {
         const raw = text.replace(/^\/gpa\s*/i, '');
-        await statsEngine.recordCalculation({ calcType: 'gpa', platform: 'bot' }).catch(() => { });
         const res = calculateGPAReport(raw, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'gpa', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
     if (/^\/(?:cgpa|cumulative|totalgpa|cum)(?:\s|$)/i.test(text)) {
         const raw = text.replace(/^(\/cgpa|\/cumulative|\/totalgpa|\/cum)\s*/i, '');
-        await statsEngine.recordCalculation({ calcType: 'cumulative', platform: 'bot' }).catch(() => { });
         const res = calculateCumulativeGPAReport(raw, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'cumulative', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3310,8 +3455,10 @@ async function handleMessage(msg) {
         if (parts.length === 0) {
             return sendMessage(chatId, '❌ <b>Укажите количество пар в неделю.</b>\n<i>Пример:</i> <code>/att 3</code> или <code>/att 3 2</code>');
         }
-        await statsEngine.recordCalculation({ calcType: 'attendance', platform: 'bot' }).catch(() => { });
         const res = calculateAttendanceReport(parts[0], parts[1], isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'attendance', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3321,6 +3468,9 @@ async function handleMessage(msg) {
             return sendMessage(chatId, '❌ <b>Укажите балл для конвертации.</b>\n<i>Пример:</i> <code>/convert 87</code>');
         }
         const res = convertGradeReport(parts[0]);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'convert', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3338,7 +3488,7 @@ async function handleMessage(msg) {
         const gradesResult = await lmsGrades.fetchMoodleStudentGrades(targetSession);
 
         if (!gradesResult.ok) {
-            return sendMessage(chatId, `⚠️ <b>Ошибка получения оценок из LMS:</b>\n${gradesResult.error || 'Не удалось загрузить журнал.'}\n\nПопробуй обновить куку: <code>/sync_lms ВАША_НОВАЯ_КУКА</code>`, { reply_markup: getMainKeyboard(chatId) });
+            return sendMessage(chatId, `⚠️ <b>Ошибка получения оценок из LMS:</b>\n${esc(gradesResult.error || 'Не удалось загрузить журнал.')}\n\nПопробуй обновить куку: <code>/sync_lms ВАША_НОВАЯ_КУКА</code>`, { reply_markup: getMainKeyboard(chatId) });
         }
 
         let synthesizedText = '';
@@ -3351,9 +3501,11 @@ async function handleMessage(msg) {
             synthesizedText += `Register Final -> ${c.regfinal !== null ? c.regfinal.toFixed(2) : '0.00'}\n\n`;
         });
 
-        await statsEngine.recordCalculation({ calcType: 'tracker_lms_sync', platform: 'bot' }).catch(() => { });
-        const studentGreeting = gradesResult.studentName ? `👤 Студент: <b>${gradesResult.studentName}</b>\n\n` : '';
+        const studentGreeting = gradesResult.studentName ? `👤 Студент: <b>${esc(gradesResult.studentName)}</b>\n\n` : '';
         const report = calculateTrackerReport(synthesizedText, isGauharUser);
+        if (!isReportValidationError(report)) {
+            await statsEngine.recordCalculation({ calcType: 'tracker_lms_sync', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, `🔄 <b>Синхронизировано из Moodle LMS!</b>\n${studentGreeting}${report}`, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3362,8 +3514,10 @@ async function handleMessage(msg) {
         if (!raw.trim()) {
             return sendMessage(chatId, `📊 <b>Трекер предметов и шансов на стипендию:</b>\n\nОтправь список предметов с баллами за РегМид и РегЭнд:\n<code>/tracker\nМатанализ 80 85\nАлгоритмы 75 80\nАнглийский 90 95\nФизика 70 65</code>\n\n<i>Формат:</i> <code>[Название] РегМид РегЭнд [Файнал]</code>\n\nБот мгновенно рассчитает шансы на обычную (70+) и повышенную (90+) стипендию и покажет критический экзамен! 🎯`, { reply_markup: getMainKeyboard(chatId) });
         }
-        await statsEngine.recordCalculation({ calcType: 'tracker', platform: 'bot' }).catch(() => { });
         const res = calculateTrackerReport(raw, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'tracker', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3387,8 +3541,10 @@ async function handleMessage(msg) {
         const re = val;
         clearSession(chatId);
 
-        await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
         const forecast = calculateGradeReport(rm, re, null, isGauharUser);
+        if (!isReportValidationError(forecast)) {
+            await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
+        }
         const inlineKeyboard = {
             inline_keyboard: [
                 [{ text: '📝 Я уже сдал экзамен — ввести Файнал', callback_data: `add_final_${rm}_${re}` }],
@@ -3409,28 +3565,35 @@ async function handleMessage(msg) {
         const re = session.data.re;
         clearSession(chatId);
 
-        await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
         const res = calculateGradeReport(rm, re, val, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
     if (session.step === 'gpa_input') {
         clearSession(chatId);
-        await statsEngine.recordCalculation({ calcType: 'gpa', platform: 'bot' }).catch(() => { });
         const res = calculateGPAReport(text, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'gpa', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
-    if (session.step === 'cgpa_input' || session.step === 'cum_input') {
+    if (session.step === 'cgpa_input') {
         clearSession(chatId);
-        await statsEngine.recordCalculation({ calcType: 'cumulative', platform: 'bot' }).catch(() => { });
         const res = calculateCumulativeGPAReport(text, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'cumulative', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
     if (session.step === 'att_lessons') {
-        const lessons = parseFloat(text);
-        if (isNaN(lessons) || lessons < 1 || lessons > 20 || !Number.isInteger(lessons)) {
+        const trimmedLessons = text.trim();
+        const lessons = trimmedLessons === '' ? NaN : Number(trimmedLessons);
+        if (!Number.isFinite(lessons) || lessons < 1 || lessons > 20 || !Number.isInteger(lessons)) {
             return sendMessage(chatId, '❌ Введи целое число от 1 до 20 (количество занятий в неделю). Например: <code>3</code> или <code>4</code>');
         }
         session.data.lessons = lessons;
@@ -3439,21 +3602,27 @@ async function handleMessage(msg) {
     }
 
     if (session.step === 'att_missed') {
-        const missed = parseFloat(text);
-        if (isNaN(missed) || missed < 0 || !Number.isInteger(missed)) {
-            return sendMessage(chatId, '❌ Введите целое неотрицательное число (например: <code>0</code> или <code>2</code>)');
+        const trimmedMissed = text.trim();
+        const missed = trimmedMissed === '' ? NaN : Number(trimmedMissed);
+        if (!Number.isFinite(missed) || missed < 0 || missed > 200 || !Number.isInteger(missed)) {
+            return sendMessage(chatId, '❌ Введите целое число от 0 до 200 (например: <code>0</code> или <code>2</code>)');
         }
         const lessons = session.data.lessons;
         clearSession(chatId);
 
-        await statsEngine.recordCalculation({ calcType: 'attendance', platform: 'bot' }).catch(() => { });
         const res = calculateAttendanceReport(lessons, missed, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'attendance', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
     if (session.step === 'conv_input') {
         clearSession(chatId);
         const res = convertGradeReport(text);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'convert', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
@@ -3500,21 +3669,28 @@ async function handleMessage(msg) {
 
     // 9.6. Автоматическое распознавание выгрузки оценок LMS/бота (Register Midterm / Register Endterm)
     if (/Register\s*Midterm/i.test(text) && /Register\s*Endterm/i.test(text)) {
-        await statsEngine.recordCalculation({ calcType: 'tracker', platform: 'bot' }).catch(() => { });
         const trackerRes = calculateTrackerReport(text, isGauharUser);
+        if (!isReportValidationError(trackerRes)) {
+            await statsEngine.recordCalculation({ calcType: 'tracker', platform: 'bot' }).catch(() => { });
+        }
         return sendMessage(chatId, `💡 <i>Распознана выгрузка дисциплины из LMS:</i>\n\n${trackerRes}`, { reply_markup: getMainKeyboard(chatId) });
     }
 
     // 10. Попытка автоматического распознавания чисел (если пользователь просто отправил числа)
     const numTokens = text.split(/[\s,]+/).filter(Boolean).map(Number);
     if (numTokens.length >= 2 && numTokens.every(n => !isNaN(n) && n >= 0 && n <= 100)) {
-        await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
         if (numTokens.length === 2) {
             const res = calculateGradeReport(numTokens[0], numTokens[1], null, isGauharUser);
+            if (!isReportValidationError(res)) {
+                await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
+            }
             return sendMessage(chatId, `💡 <i>Распознан расчёт РегМид = ${numTokens[0]}, РегЭнд = ${numTokens[1]}:</i>\n\n${res}`, { reply_markup: getMainKeyboard(chatId) });
         }
         if (numTokens.length === 3) {
             const res = calculateGradeReport(numTokens[0], numTokens[1], numTokens[2], isGauharUser);
+            if (!isReportValidationError(res)) {
+                await statsEngine.recordCalculation({ calcType: 'total', platform: 'bot' }).catch(() => { });
+            }
             return sendMessage(chatId, `💡 <i>Распознан итоговый расчёт РегМид = ${numTokens[0]}, РегЭнд = ${numTokens[1]}, Файнал = ${numTokens[2]}:</i>\n\n${res}`, { reply_markup: getMainKeyboard(chatId) });
         }
     }
@@ -3558,13 +3734,7 @@ async function handleMessage(msg) {
 // Vercel serverless handler
 
 module.exports = async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-telegram-bot-api-secret-token');
-
-    if (req.method === 'OPTIONS') {
-        return res.status(200).end();
-    }
+    if (!protectApi(req, res, { methods: ['GET', 'POST'], maxBytes: 262144 })) return;
 
     if (req.method === 'GET') {
         const query = req.query || {};
@@ -3575,22 +3745,20 @@ module.exports = async function handler(req, res) {
             if (process.env.BOT_POLLING === 'true') {
                 return res.status(409).json({ ok: false, error: 'Polling mode active; webhook setup disabled' });
             }
-            const secret = process.env.TELEGRAM_SECRET_TOKEN;
-            if (!secret && isProduction()) {
+            const secret = (process.env.TELEGRAM_SECRET_TOKEN || '').trim();
+            if (!secret) {
                 return res.status(503).json({ ok: false, error: 'TELEGRAM_SECRET_TOKEN is not configured' });
             }
-            if (secret) {
-                const headers = req.headers || {};
-                const authorization = headers['authorization'];
-                const bearer = typeof authorization === 'string' && authorization.startsWith('Bearer ')
-                    ? authorization.slice('Bearer '.length)
-                    : null;
-                if (!safeCompare(headers['x-telegram-bot-api-secret-token'], secret) && !safeCompare(bearer, secret)) {
-                    return res.status(401).json({
-                        ok: false,
-                        error: 'Unauthorized: TELEGRAM_SECRET_TOKEN обязателен для настройки Webhook'
-                    });
-                }
+            const headers = req.headers || {};
+            const authorization = headers['authorization'];
+            const bearer = typeof authorization === 'string' && authorization.startsWith('Bearer ')
+                ? authorization.slice('Bearer '.length)
+                : null;
+            if (!safeCompare(headers['x-telegram-bot-api-secret-token'], secret) && !safeCompare(bearer, secret)) {
+                return res.status(401).json({
+                    ok: false,
+                    error: 'Unauthorized: TELEGRAM_SECRET_TOKEN обязателен для настройки Webhook'
+                });
             }
             if (!getBotToken()) {
                 return res.status(500).json({
@@ -3600,10 +3768,7 @@ module.exports = async function handler(req, res) {
             }
             try {
                 const webhookUrl = `${WEBAPP_URL}/api/bot`;
-                const payload = { url: webhookUrl };
-                if (process.env.TELEGRAM_SECRET_TOKEN) {
-                    payload.secret_token = process.env.TELEGRAM_SECRET_TOKEN;
-                }
+                const payload = { url: webhookUrl, secret_token: secret };
                 const setRes = await apiCall('setWebhook', payload);
                 const me = await apiCall('getMe').catch(() => ({}));
                 return res.status(200).json({
@@ -3628,29 +3793,30 @@ module.exports = async function handler(req, res) {
         });
     }
 
-    if (req.method !== 'POST') {
-        return res.status(405).json({ error: 'Method not allowed' });
-    }
-
     if (process.env.BOT_POLLING === 'true') {
         return res.status(403).json({ error: 'Webhook disabled: bot runs in long-polling mode' });
     }
 
-    // Проверка секретного токена вебхука Telegram (timing-safe); в production без секрета — отказ
-    const secretToken = process.env.TELEGRAM_SECRET_TOKEN;
-    if (!secretToken && isProduction()) {
+    // Проверка секретного токена вебхука Telegram (timing-safe); всегда fail-closed без секрета
+    const secretToken = (process.env.TELEGRAM_SECRET_TOKEN || '').trim();
+    if (!secretToken) {
         return res.status(503).json({ error: 'TELEGRAM_SECRET_TOKEN is not configured' });
     }
-    if (secretToken) {
-        const headerToken = req.headers['x-telegram-bot-api-secret-token'];
-        if (!headerToken || !safeCompare(headerToken, secretToken)) {
-            console.warn('Unauthorized webhook request: secret token mismatch');
-            return res.status(401).json({ error: 'Unauthorized' });
-        }
+    const headerToken = req.headers ? req.headers['x-telegram-bot-api-secret-token'] : null;
+    if (!headerToken || !safeCompare(headerToken, secretToken)) {
+        console.warn('Unauthorized webhook request: secret token mismatch');
+        return res.status(401).json({ error: 'Unauthorized' });
     }
 
     try {
         const update = req.body;
+        if (update && update.update_id !== undefined) {
+            const claim = await claimTelegramUpdate(update);
+            if (claim === 'duplicate') return res.status(200).json({ ok: true, duplicate: true });
+            if (claim === 'conflict') return res.status(409).json({ ok: false, error: 'Update conflict' });
+            if (claim === 'unavailable') return res.status(503).json({ ok: false, error: 'Replay storage unavailable' });
+            if (claim === 'invalid') return res.status(400).json({ ok: false, error: 'Invalid update' });
+        }
         if (update) {
             if (update.message) {
                 await handleMessage(update.message);

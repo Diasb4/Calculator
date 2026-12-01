@@ -1,11 +1,14 @@
 // api/cron.js
+const { safeErrorLabel } = require('./_lib/util.js');
 // Ежедневные и экстренные напоминания о квизах AITU Learn и дедлайнах Moodle LMS.
 // Вызывается фоновым планировщиком server.js (VPS) или по HTTP /api/cron.
 
 const aitu = require('./bot/aitu.js');
 const lms = require('./bot/lms.js');
 const statsEngine = require('./stats/engine.js');
-const { safeCompare, getAdminChatIds, isProduction, BoundedSet } = require('./_lib/util.js');
+const { safeCompare, getAdminChatIds, esc, BoundedSet } = require('./_lib/util.js');
+const { protectApi } = require('./_lib/security.js');
+const { protectAdminReplay } = require('./_lib/replay.js');
 const { sendText, isChatGoneError } = require('./_lib/telegram.js');
 
 // Быстрый кэш отметок об отправке; источник истины — KV (gm:alert:<key>, 3 дня).
@@ -58,11 +61,11 @@ async function sendTelegram(chatId, text, options = {}) {
         return { ok: true };
     } catch (err) {
         if (err.deliveredChunks > 0) {
-            console.warn(`Cron send to ${chatId} delivered partially (${err.deliveredChunks} part(s)): ${err.message}`);
+            console.warn(`Cron send to ${chatId} delivered partially (${err.deliveredChunks} part(s)): ${safeErrorLabel(err)}`);
             return { ok: true, partial: true };
         }
-        console.warn(`Cron send to ${chatId} failed: ${err.message}`);
-        return { ok: false, gone: isChatGoneError(err), error: err.message };
+        console.warn(`Cron send to ${chatId} failed: ${safeErrorLabel(err)}`);
+        return { ok: false, gone: isChatGoneError(err), error: safeErrorLabel(err) };
     }
 }
 
@@ -213,38 +216,17 @@ async function processUserQuizzes(chatId, context) {
                     badge = `⏳ через ${item.diffDays} дн.`;
                 }
 
-                alertMsg += `📚 <b>${item.courseName}</b>\n` +
-                            `📝 <a href="${item.link}">${item.title}</a>\n` +
+                alertMsg += `📚 <b>${esc(item.courseName)}</b>\n` +
+                            `📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                             `⏰ Дедлайн: <b>${astanaTime}</b> (${badge})\n\n`;
             }
             alertMsg += isGauharUser
                 ? `Гаухар, не забудь сдать вовремя и поставь будильник! ⏰🚀`
                 : `Не забудь сдать вовремя! 🚀`;
 
-            if (adminChatIds.includes(strChatId)) {
-                try {
-                    const stats = await statsEngine.getStatsSummary();
-                    if (stats && (stats.dauYesterday > 0 || stats.calcsYesterday > 0)) {
-                        alertMsg += `\n\n📊 <i>Вчера GradeMaster: <b>${stats.dauYesterday}</b> активных пользователей, <b>${stats.calcsYesterday}</b> расчётов.</i>`;
-                    }
-                } catch { /* Optional */ }
-            }
-
             const sendRes = await deliverAlert(strChatId, dailyKey, alertMsg);
             if (sendRes.gone) return { chatId: strChatId, ok: false, type: 'quiz', gone: true };
             if (sendRes.ok) dailySent++;
-        } else if (adminChatIds.includes(strChatId)) {
-            // Утренняя сводка админу при отсутствии дедлайнов
-            try {
-                const stats = await statsEngine.getStatsSummary();
-                if (stats && (stats.dauYesterday > 0 || stats.calcsYesterday > 0)) {
-                    const morningNote = `☀️ <b>Доброе утро! GradeMaster:</b>\n` +
-                        `Срочных дедлайнов на ближайшие 3 дня нет (активных квизов: ${result.quizzes.length}).\n\n` +
-                        `📊 <i>Вчера сервисом воспользовались <b>${stats.dauYesterday}</b> студентов (сделано <b>${stats.calcsYesterday}</b> расчётов).</i>`;
-                    const sendRes = await deliverAlert(strChatId, dailyKey, morningNote);
-                    if (sendRes.ok) dailySent++;
-                }
-            } catch { /* Optional */ }
         }
     }
 
@@ -283,8 +265,8 @@ async function processUserQuizzes(chatId, context) {
                     badge = `📌 <b>Завтра</b>`;
                 }
 
-                alertMsg += `📚 <b>${item.courseName}</b>\n` +
-                            `📝 <a href="${item.link}">${item.title}</a>\n` +
+                alertMsg += `📚 <b>${esc(item.courseName)}</b>\n` +
+                            `📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                             `⏰ Дедлайн: <b>${astanaTime}</b> (${badge})\n\n`;
             }
 
@@ -396,8 +378,8 @@ async function processUserLms(chatId, context) {
                     badge = `⏳ через ${item.diffDays} дн.`;
                 }
 
-                alertMsg += `📌 <b>${item.courseName}</b>\n` +
-                            `👉 <a href="${item.link}">${item.title}</a>\n` +
+                alertMsg += `📌 <b>${esc(item.courseName)}</b>\n` +
+                            `👉 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                             `⏰ Дедлайн: <b>${astanaTime}</b> (${badge})\n\n`;
             }
 
@@ -446,8 +428,8 @@ async function processUserLms(chatId, context) {
                     badge = `📌 <b>Завтра</b>`;
                 }
 
-                alertMsg += `📌 <b>${item.courseName}</b>\n` +
-                            `👉 <a href="${item.link}">${item.title}</a>\n` +
+                alertMsg += `📌 <b>${esc(item.courseName)}</b>\n` +
+                            `👉 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                             `⏰ Дедлайн: <b>${astanaTime}</b> (${badge})\n\n`;
             }
 
@@ -479,18 +461,34 @@ async function processUserLms(chatId, context) {
  * HTTP-обработчиком /api/cron, и фоновым планировщиком server.js.
  */
 async function runCron({ now = new Date(), force = false } = {}) {
+    // Сохраняем ежедневный снимок вчерашней статистики (без TTL) независимо от подписок на квизы
+    if (typeof statsEngine.saveDailySnapshot === 'function') {
+        try {
+            const yesterdayDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+            const yesterdayStr = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Almaty',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(yesterdayDate);
+            await statsEngine.saveDailySnapshot(yesterdayStr);
+        } catch (err) {
+            console.warn('Daily snapshot warning in cron:', safeErrorLabel(err));
+        }
+    }
+
     const adminChatIds = getAdminChatIds();
     let allRegisteredUsers = [];
     let allLmsUsers = [];
     try {
         allRegisteredUsers = await aitu.getAllQuizUsers();
     } catch (err) {
-        console.warn('getAllQuizUsers warning in cron:', err.message);
+        console.warn('getAllQuizUsers warning in cron:', safeErrorLabel(err));
     }
     try {
         allLmsUsers = await lms.getAllLmsUsers();
     } catch (err) {
-        console.warn('getAllLmsUsers warning in cron:', err.message);
+        console.warn('getAllLmsUsers warning in cron:', safeErrorLabel(err));
     }
 
     const targetUsers = Array.from(new Set([...allRegisteredUsers, ...adminChatIds])).filter(Boolean);
@@ -498,7 +496,8 @@ async function runCron({ now = new Date(), force = false } = {}) {
         return allLmsUsers.includes(chatId) || process.env.AITU_LMS_SESSION_ID;
     });
 
-    const allTargetUsers = Array.from(new Set([...targetUsers, ...targetLmsUsers]));
+    // Old group subscriptions must not keep receiving a student's personal data.
+    const allTargetUsers = Array.from(new Set([...targetUsers, ...targetLmsUsers])).filter(id => !String(id).startsWith('-'));
 
     if (allTargetUsers.length === 0) {
         return { ok: false, error: 'No quiz users or TELEGRAM_CHAT_ID configured' };
@@ -562,8 +561,29 @@ async function runCron({ now = new Date(), force = false } = {}) {
             totalCriticalQuizzes += (r.value.criticalQuizzesCount || r.value.criticalDeadlinesCount || 0);
             summary.push(r.value);
         } else {
-            console.error('Error processing user in cron:', r.reason);
-            summary.push({ ok: false, error: r.reason?.message });
+            console.error('Error processing user in cron:', safeErrorLabel(r.reason));
+            summary.push({ ok: false, error: safeErrorLabel(r.reason) });
+        }
+    }
+
+    // Независимая утренняя сводка статистики для администраторов (не зависит от наличия Learn-сессии)
+    if (adminChatIds.length > 0 && (isMorningWindow || (forceSend && !isEveningWindow))) {
+        try {
+            const stats = await statsEngine.getStatsSummary();
+            if (stats && (stats.dauYesterday > 0 || stats.calcsYesterday > 0)) {
+                const morningNote = `☀️ <b>Доброе утро! GradeMaster:</b>\n\n` +
+                    `📊 <i>Вчера сервисом воспользовались <b>${stats.dauYesterday}</b> студентов (сделано <b>${stats.calcsYesterday}</b> расчётов).</i>\n` +
+                    `👥 <i>Всего пользователей: <b>${stats.totalUsers}</b> | Всего расчётов: <b>${stats.totalCalcs}</b>.</i>`;
+                for (const adminId of adminChatIds) {
+                    const adminStatsKey = `admin_stats:${adminId}:${todayStr}`;
+                    if (!(await hasAlertBeenSent(adminStatsKey))) {
+                        const sendRes = await deliverAlert(adminId, adminStatsKey, morningNote);
+                        if (sendRes.ok) totalDailySent++;
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('Admin morning stats warning in cron:', safeErrorLabel(err));
         }
     }
 
@@ -593,17 +613,20 @@ async function runCron({ now = new Date(), force = false } = {}) {
 }
 
 module.exports = async function handler(req, res) {
-    // Проверка CRON_SECRET (timing-safe); в production без секрета — отказ
-    const authHeader = req ? req.headers?.['authorization'] : null;
-    if (!process.env.CRON_SECRET && isProduction()) {
+    if (!protectApi(req, res, { methods: ['GET', 'POST'] })) return;
+    // Проверка CRON_SECRET (timing-safe); в production/preview без секрета — отказ
+    const authHeader = req?.headers ? (req.headers['authorization'] || req.headers['Authorization']) : null;
+    const secret = (process.env.CRON_SECRET || '').trim();
+    if (!secret) {
         return res.status(503).json({ error: 'CRON_SECRET is not configured' });
     }
-    if (process.env.CRON_SECRET) {
-        if (!authHeader || !safeCompare(authHeader, `Bearer ${process.env.CRON_SECRET}`)) {
+    if (secret) {
+        if (typeof authHeader !== 'string' || !safeCompare(authHeader, `Bearer ${secret}`)) {
             return res.status(401).json({ error: 'Unauthorized' });
         }
     }
 
+    if (!await protectAdminReplay(req, res)) return;
     const result = await runCron({ force: req?.query?.force === '1' });
     return res.status(result.ok === false ? 500 : 200).json(result);
 };

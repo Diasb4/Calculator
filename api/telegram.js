@@ -1,9 +1,11 @@
+const { esc } = require('./_lib/util.js');
+const { protectApi, getClientIp } = require('./_lib/security.js');
+
 const feedbackIpRateLimit = new Map();
 const IP_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const IP_RATE_LIMIT_MAX_COUNT = 5;
 
 function checkFeedbackIpRateLimit(ip) {
-    if (!ip || ip === 'unknown') return true;
     const now = Date.now();
     const timestamps = (feedbackIpRateLimit.get(ip) || []).filter(ts => now - ts < IP_RATE_LIMIT_WINDOW_MS);
     if (timestamps.length >= IP_RATE_LIMIT_MAX_COUNT) {
@@ -29,30 +31,13 @@ async function handler(req, res) {
         return res.status(status).json({ success: false, code, error });
     }
 
-    // CORS
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
-    res.setHeader(
-        "Access-Control-Allow-Headers",
-        "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
-    );
-
-    if (req.method === "OPTIONS") {
-        return res.status(200).end();
-    }
-
-    if (req.method !== "POST") {
-        return res.status(405).json({ error: "Method not allowed" });
-    }
+    if (!protectApi(req, res, { methods: ['POST'], browser: true, maxBytes: 32768 })) return;
 
     // IP Rate Limiting
-    const reqHeaders = req.headers || {};
-    const forwardedFor = reqHeaders['x-forwarded-for'];
-    const clientIp = typeof forwardedFor === 'string'
-        ? forwardedFor.split(',')[0].trim()
-        : (typeof reqHeaders['x-real-ip'] === 'string' ? reqHeaders['x-real-ip'].trim() : null);
+    const clientIp = getClientIp(req);
 
     if (clientIp && !checkFeedbackIpRateLimit(clientIp)) {
+        res.setHeader('Retry-After', '300');
         return fail(429, "RATE_LIMITED", "Please wait before sending another message");
     }
 
@@ -71,13 +56,6 @@ async function handler(req, res) {
 
     const WEBLOG_ENABLED = process.env.WEBLOG_ENABLED === "1";
     const TELEGRAM_TAG = process.env.TELEGRAM_TAG || "";
-
-    function esc(s) {
-        return String(s || "")
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;");
-    }
 
     function clamp(s, n) {
         const str = String(s || "");
@@ -180,6 +158,7 @@ async function handler(req, res) {
 
         const response = await fetch(telegramUrl, {
             method: "POST",
+            redirect: 'error',
             headers: {
                 "Content-Type": "application/json",
                 "User-Agent": "GradeMaster-Bot/1.0",
@@ -202,7 +181,7 @@ async function handler(req, res) {
             return res.status(200).json({ success: true, message_id: data.result.message_id });
         }
 
-        const errorCode = data?.error_code || response.status;
+        const errorCode = Number.isInteger(data?.error_code) && data.error_code >= 100 && data.error_code <= 599 ? data.error_code : response.status;
         const description = typeof data?.description === "string" ? data.description : "";
         // Log a bounded reason, never a token, chat ID, request body or raw response.
         const reason = /chat not found/i.test(description) ? "chat_not_found"

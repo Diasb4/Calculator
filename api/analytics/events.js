@@ -5,15 +5,10 @@
 const statsEngine = require('../stats/engine.js');
 const { normalizeEvent } = require('../_lib/analytics-relay.js');
 const { safeCompare } = require('../_lib/util.js');
+const { protectApi } = require('../_lib/security.js');
 
 module.exports = async function handler(req, res) {
-    if (req.method === 'OPTIONS') {
-        return res.status(200).end();
-    }
-
-    if (req.method !== 'POST') {
-        return res.status(405).json({ ok: false, error: 'Method not allowed' });
-    }
+    if (!protectApi(req, res, { methods: ['POST'] })) return;
 
     const token = (process.env.ANALYTICS_INGEST_TOKEN || '').trim();
     if (!token) {

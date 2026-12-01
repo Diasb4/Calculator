@@ -5,11 +5,18 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test tests/*.test.cjs"
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test tests/*.test.cjs",
+    "check": "node .github/scripts/check-ci.js",
+    "test:deploy": "bash tests/deploy-vps.test.sh",
+    "test:deploy:docker": "bash tests/deploy-vps.docker.test.sh",
+    "test:financial:redis": "bash .github/scripts/test-financial-redis.sh",
+    "test:security:redis": "node .github/scripts/check-redis-security.js",
+    "audit:secrets": "python .github/scripts/scan-secrets.py"
   },
   "dependencies": {
-    "redis": "^6.3.0"
+    "redis": "^6.3.0",
+    "undici": "7.30.2"
   },
   "devDependencies": {
     "linkedom": "^0.18.13"

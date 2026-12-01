@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { authorizedWebhook, authorizedCron, signedAdmin } = require('./helpers/http-fixtures.cjs');
 const bot = require('../api/bot/index.js');
 const lms = require('../api/bot/lms.js');
 
@@ -106,7 +107,7 @@ test('Security: Bot provides safety alert to admin and guidance to student when 
         sentApiMessages.length = 0;
 
         // Student sends BotFather startattach link
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: {
                 message: {
@@ -164,7 +165,7 @@ test('Security: /reply validates target ID format', async () => {
     try {
         // Calling /reply with invalid targetId (non-numeric / script injection)
         sentApiMessages.length = 0;
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: {
                 message: {
@@ -224,7 +225,7 @@ test('Security: Webhook setup endpoint enforces TELEGRAM_SECRET_TOKEN authentica
         assert.strictEqual(statusCode, 401);
 
         // 3. With correct secret token via header -> 200 OK
-        await bot({
+        await signedAdmin(bot, {
             method: 'GET',
             query: { setup: '1' },
             headers: { 'x-telegram-bot-api-secret-token': 'super_secret_webhook_key_456' }
@@ -242,7 +243,7 @@ test('Security: Webhook setup endpoint enforces TELEGRAM_SECRET_TOKEN authentica
         assert.strictEqual(responsePayload.ok, false);
 
         // 5. Bearer authorization header -> 200 OK
-        await bot({
+        await signedAdmin(bot, {
             method: 'GET',
             query: { setup: '1' },
             headers: { authorization: 'Bearer super_secret_webhook_key_456' }
@@ -275,17 +276,16 @@ test('Security: vercel.json includes complete security headers and restricted CO
 
     assert.strictEqual(headersMap['x-content-type-options'], 'nosniff');
     assert.strictEqual(headersMap['x-frame-options'], 'SAMEORIGIN');
-    assert.strictEqual(headersMap['x-xss-protection'], '1; mode=block');
+    assert.strictEqual(headersMap['x-xss-protection'], '0');
     assert.strictEqual(headersMap['referrer-policy'], 'strict-origin-when-cross-origin');
     assert.ok(headersMap['strict-transport-security'].includes('max-age=31536000'));
     assert.ok(headersMap['permissions-policy'].includes('camera=()'));
 
-    // Check API rule methods
+    // Private JSON responses must not be cached or opened to every browser origin.
     const apiRule = config.headers.find(h => h.source === '/api/(.*)');
     assert.ok(apiRule, 'API header rule must exist');
-    const apiMethods = apiRule.headers.find(h => h.key === 'Access-Control-Allow-Methods');
-    assert.ok(apiMethods);
-    assert.strictEqual(apiMethods.value, 'GET,OPTIONS,POST');
+    assert.equal(apiRule.headers.find(h => h.key === 'Cache-Control').value, 'no-store');
+    assert.ok(!apiRule.headers.some(h => h.key === 'Access-Control-Allow-Origin' && h.value === '*'));
 });
 
 test('Feature: extractTargetIdFromReply extracts user ID from various Telegram notification templates', () => {
@@ -335,7 +335,7 @@ test('Feature: Admin can swipe-reply directly to student notification without ty
         sentApiMessages.length = 0;
 
         // Admin swipes to reply to the bot's forwarded notification
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: {
                 message: {
@@ -441,7 +441,7 @@ test('Security: /set_lms rejects third-party URLs immediately without falsely cl
             end() { return this; }
         };
 
-        await bot({
+        await authorizedWebhook(bot, {
             method: 'POST',
             body: {
                 message: {
@@ -526,7 +526,7 @@ test('Security: Webhook POST enforces timing-safe TELEGRAM_SECRET_TOKEN verifica
         await bot({
             method: 'POST',
             headers: { 'x-telegram-bot-api-secret-token': 'secret_token_guard_777' },
-            body: { message: { chat: { id: 123 }, text: '/start' } }
+            body: { update_id: 500001, message: { chat: { id: 123 }, text: '/start' } }
         }, resValid);
         assert.strictEqual(resValid.statusCode, 200);
         assert.strictEqual(resValid.body.ok, true);
@@ -557,17 +557,17 @@ test('Security: api/cron enforces timing-safe CRON_SECRET verification', async (
     try {
         // Missing auth header -> 401
         const res1 = createMockRes();
-        await cronHandler({ headers: {} }, res1);
+        await cronHandler({ method: 'GET', headers: {} }, res1);
         assert.strictEqual(res1.statusCode, 401);
 
         // Incorrect token -> 401
         const res2 = createMockRes();
-        await cronHandler({ headers: { authorization: 'Bearer wrong_cron_key' } }, res2);
+        await cronHandler({ method: 'GET', headers: { authorization: 'Bearer wrong_cron_key' } }, res2);
         assert.strictEqual(res2.statusCode, 401);
 
         // Incorrect prefix -> 401
         const res3 = createMockRes();
-        await cronHandler({ headers: { authorization: 'cron_secret_high_security_999' } }, res3);
+        await cronHandler({ method: 'GET', headers: { authorization: 'cron_secret_high_security_999' } }, res3);
         assert.strictEqual(res3.statusCode, 401);
     } finally {
         if (origSecret !== undefined) process.env.CRON_SECRET = origSecret;

@@ -7,12 +7,7 @@
     <title>Калькулятор оценок - Структурированный</title>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
-    <script>
-        window.dataLayer = window.dataLayer || [];
-        function gtag() { dataLayer.push(arguments); }
-        gtag('js', new Date());
-        gtag('config', 'G-4DVBKX599T');
-    </script>
+<script src="../js/ga-init.js"></script>
     <meta name="theme-color" content="#090d16">
     <link rel="manifest" href="../manifest.json">
     <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
@@ -46,15 +41,15 @@
                 <div class="component-item">
                     <input type="text" class="component-name" placeholder="Assignment 1" value="Assignment 1" data-default-key="assignment" data-default-number="1">
                     <input type="number" class="component-grade" data-translate="grade_range" data-translate-type="placeholder" placeholder="Оценка (0-100)" min="0" max="100">
-                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" onclick="removeComponent(this)">×</button>
+                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" data-action="remove-component">×</button>
                 </div>
                 <div class="component-item">
                     <input type="text" class="component-name" placeholder="Assignment 2" value="Assignment 2" data-default-key="assignment" data-default-number="2">
                     <input type="number" class="component-grade" data-translate="grade_range" data-translate-type="placeholder" placeholder="Оценка (0-100)" min="0" max="100">
-                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" onclick="removeComponent(this)">×</button>
+                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" data-action="remove-component">×</button>
                 </div>
             </div>
-            <button class="add-btn" onclick="addComponent('assignmentsList')" data-translate="add_assignment">+ Добавить Assignment</button>
+            <button class="add-btn" data-add-component="assignmentsList" data-translate="add_assignment">+ Добавить Assignment</button>
         </div>
 
         <!-- Quizzes Section -->
@@ -69,10 +64,10 @@
                 <div class="component-item">
                     <input type="text" class="component-name" placeholder="Quiz 1" value="Quiz 1" data-default-key="quiz" data-default-number="1">
                     <input type="number" class="component-grade" data-translate="grade_range" data-translate-type="placeholder" placeholder="Оценка (0-100)" min="0" max="100">
-                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" onclick="removeComponent(this)">×</button>
+                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" data-action="remove-component">×</button>
                 </div>
             </div>
-            <button class="add-btn" onclick="addComponent('quizzesList')" data-translate="add_quiz">+ Добавить Quiz</button>
+            <button class="add-btn" data-add-component="quizzesList" data-translate="add_quiz">+ Добавить Quiz</button>
         </div>
 
         <!-- Exams Section -->
@@ -87,15 +82,15 @@
                 <div class="component-item">
                     <input type="text" class="component-name" placeholder="Midterm" value="Midterm" data-default-key="midterm" data-default-number="">
                     <input type="number" class="component-grade" data-translate="grade_range" data-translate-type="placeholder" placeholder="Оценка (0-100)" min="0" max="100">
-                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" onclick="removeComponent(this)">×</button>
+                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" data-action="remove-component">×</button>
                 </div>
                 <div class="component-item">
                     <input type="text" class="component-name" placeholder="Endterm" value="Endterm" data-default-key="endterm" data-default-number="">
                     <input type="number" class="component-grade" data-translate="grade_range" data-translate-type="placeholder" placeholder="Оценка (0-100)" min="0" max="100">
-                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" onclick="removeComponent(this)">×</button>
+                    <button class="remove-btn" data-translate="remove_item" data-translate-type="aria-label" data-action="remove-component">×</button>
                 </div>
             </div>
-            <button class="add-btn" onclick="addComponent('examsList')" data-translate="add_exam">+ Добавить Exam</button>
+            <button class="add-btn" data-add-component="examsList" data-translate="add_exam">+ Добавить Exam</button>
         </div>
 
         <!-- Totals Section -->
@@ -137,13 +132,14 @@
     <footer>
         <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
-        <div class="easter-egg" onclick="revealSecret()" title="ssshhh..." role="button" aria-label="Secret"></div>
+        <div class="easter-egg" data-action="reveal-secret" title="ssshhh..." role="button" aria-label="Secret"></div>
     </footer>
 
     <script src="../js/language.js"></script>
     <script src="../js/localization.js"></script>
     <script src="../js/template.js"></script>
     <script src="../js/analytics.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
 </body>
 
 </html>

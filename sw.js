@@ -1,7 +1,7 @@
 // Service Worker для GradeMaster PWA
 // Обеспечивает кэширование статических ресурсов и работу в автономном режиме (Offline)
 
-const CACHE_NAME = 'grademaster-v3';
+const CACHE_NAME = 'grademaster-v6';
 
 const STATIC_ASSETS = [
     './',
@@ -18,9 +18,13 @@ const STATIC_ASSETS = [
     './style/styleForTempl.css',
     './style/styleForFeedback.css',
     './style/styleForTracker.css',
+    './style/styleForSupport.css',
     './js/language.js',
     './js/localization.js',
     './js/analytics.js',
+    './js/ga-init.js',
+    './js/navigation.js',
+    './js/redirect-cumulative.js',
     './js/main.js',
     './js/total.js',
     './js/gpa.js',
@@ -29,10 +33,11 @@ const STATIC_ASSETS = [
     './js/template.js',
     './js/feedback.js',
     './js/tracker.js',
+    './js/support.js',
+    './main/Support.html',
     './main/TotalCalculator.html',
     './main/CalculatorGPA.html',
     './main/CumulativeGPA.html',
-    './main/ManyTrimCalc.html',
     './main/AttendanceCalculator.html',
     './main/templated_calculator.html',
     './main/ScholarshipTracker.html',

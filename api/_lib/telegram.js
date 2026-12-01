@@ -31,6 +31,7 @@ async function callTelegram(method, payload = {}, { timeoutMs = 15000, signal } 
         const timeout = AbortSignal.timeout(timeoutMs);
         const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
             method: 'POST',
+            redirect: 'error',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout

@@ -1,5 +1,6 @@
 // Инициализация при загрузке страницы
 document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('calculate-attendance')?.addEventListener('click', calculateAttendance);
     // Обработчик нажатия Enter в полях ввода
     document.querySelectorAll('input').forEach(input => {
         input.addEventListener('keypress', function (e) {
@@ -54,7 +55,7 @@ function calculateAttendance() {
     let statusText = 'att_status_safe';
 
     if (hasMissedInput) {
-        if (alreadyMissed > allowedMissed || currentPercent >= 30) {
+        if (alreadyMissed > allowedMissed || currentPercent > 30) {
             statusClass = 'danger';
             statusText = 'att_status_danger';
         } else if (currentPercent > 15 || remainingSafe <= 1) {

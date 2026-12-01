@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const apiRequire = require('node:module').createRequire(path.join(__dirname, '../api/telegram.js'));
 
 const source = fs.readFileSync(path.join(__dirname, '../api/telegram.js'), 'utf8');
 
@@ -10,6 +11,7 @@ function loadApi({ env = {}, reply = { ok: true, result: { message_id: 123 } }, 
     const calls = [];
     const logs = [];
     const context = vm.createContext({
+        require: apiRequire,
         module: { exports: {} },
         process: { env: { TELEGRAM_BOT_TOKEN: '123:test-token', TELEGRAM_CHAT_ID: '456', ...env } },
         AbortSignal,

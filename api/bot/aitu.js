@@ -1,9 +1,21 @@
 // api/bot/aitu.js
+const { safeErrorLabel } = require('../_lib/util.js');
 // Модуль интеграции с платформой learn.astanait.edu.kz (Open edX)
 
 const statsEngine = require('../stats/engine.js');
 const { getEndOfWeek } = require('./lms.js');
-const { getAdminChatIds, BoundedMap, sealSecret, openSecret, isSealed, hasEncryptionKey } = require('../_lib/util.js');
+const {
+    getAdminChatIds,
+    GAUHAR_CHAT_ID,
+    isGauhar,
+    esc,
+    BoundedMap,
+    sealSecret,
+    openSecret,
+    isSealed,
+    hasEncryptionKey,
+    hashCacheKey
+} = require('../_lib/util.js');
 
 const DEFAULT_COURSES = [
     { id: 'course-v1:AITU+PHIL01+26-27_C1_Y3', name: 'Philosophy' },
@@ -11,11 +23,7 @@ const DEFAULT_COURSES = [
     { id: 'course-v1:AITU+PM_NI_01+26-27_C1_Y3', name: 'Project Management' }
 ];
 
-const GAUHAR_CHAT_ID = '1365231049';
 const MAX_SUBSCRIBERS_LIMIT = parseInt(process.env.AITU_MAX_SUBSCRIBERS_LIMIT || process.env.LEARN_MAX_SUBSCRIBERS_LIMIT || '70', 10);
-function isGauhar(chatId) {
-    return String(chatId).trim() === GAUHAR_CHAT_ID;
-}
 const userSessionsMemory = new BoundedMap(5000);
 const quizSubscribersMemory = new Set();
 const quizCompletedMemory = new BoundedMap(5000);
@@ -37,7 +45,7 @@ async function readKvUserSession(strId) {
         try {
             statsEngine.kvCommand(['SET', key, sealSecret(clean), 'KEEPTTL']).catch(() => { });
         } catch (err) {
-            console.warn('readKvUserSession: re-seal skipped:', err.message);
+            console.warn('readKvUserSession: re-seal skipped:', safeErrorLabel(err));
         }
     }
     return clean;
@@ -50,6 +58,7 @@ async function readKvUserSession(strId) {
  */
 async function getStoredSession(targetChatId) {
     const id = String(targetChatId || getAdminChatIds()[0] || '').trim();
+    if (id.startsWith('-')) return null;
     if (id) {
         if (userSessionsMemory.has(id)) {
             return userSessionsMemory.get(id);
@@ -58,7 +67,7 @@ async function getStoredSession(targetChatId) {
             const sid = await readKvUserSession(id);
             if (sid) return sid;
         } catch (err) {
-            console.warn(`getStoredSession error for ${id}:`, err.message);
+            console.warn(`getStoredSession error for ${id}:`, safeErrorLabel(err));
         }
     }
     return (process.env.AITU_SESSION_ID || '').trim() || null;
@@ -73,6 +82,7 @@ async function getStoredSession(targetChatId) {
 async function getUserSession(chatId) {
     if (!chatId) return getStoredSession();
     const strId = String(chatId).trim();
+    if (strId.startsWith('-')) return null;
 
     if (userSessionsMemory.has(strId)) {
         return userSessionsMemory.get(strId);
@@ -86,7 +96,7 @@ async function getUserSession(chatId) {
             return sid;
         }
     } catch (err) {
-        console.warn(`getUserSession error for ${strId}:`, err.message);
+        console.warn(`getUserSession error for ${strId}:`, safeErrorLabel(err));
     }
 
     if (getAdminChatIds().includes(strId)) {
@@ -134,18 +144,20 @@ async function canUserSubscribe(chatId) {
 async function saveUserSession(chatId, sessionId) {
     if (!chatId || !sessionId) return false;
     const strId = String(chatId).trim();
+    if (strId.startsWith('-')) return false;
     const cleanSid = String(sessionId).trim();
+    const sealed = sealSecret(cleanSid);
 
     userSessionsMemory.set(strId, cleanSid);
     quizSubscribersMemory.add(strId);
 
     try {
         if (typeof statsEngine.kvCommand === 'function') {
-            await statsEngine.kvCommand(['SET', `gm:user:${strId}:session`, sealSecret(cleanSid), 'EX', 2592000]);
+            await statsEngine.kvCommand(['SET', `gm:user:${strId}:session`, sealed, 'EX', 2592000]);
             await statsEngine.kvCommand(['SADD', 'gm:quiz_subscribers', strId]);
         }
     } catch (err) {
-        console.warn(`saveUserSession Redis error for ${strId}:`, err.message);
+        console.warn(`saveUserSession Redis error for ${strId}:`, safeErrorLabel(err));
     }
 
     return true;
@@ -165,11 +177,12 @@ async function deleteUserSession(chatId) {
     try {
         if (typeof statsEngine.kvCommand === 'function') {
             await statsEngine.kvCommand(['DEL', `gm:user:${strId}:session`]);
+            await statsEngine.kvCommand(['DEL', `gm:user:${strId}:quiz_completed`]);
             await statsEngine.kvCommand(['DEL', `gm:user:${strId}:completed`]);
             await statsEngine.kvCommand(['SREM', 'gm:quiz_subscribers', strId]);
         }
     } catch (err) {
-        console.warn(`deleteUserSession Redis error for ${strId}:`, err.message);
+        console.warn(`deleteUserSession Redis error for ${strId}:`, safeErrorLabel(err));
     }
 
     return true;
@@ -193,7 +206,7 @@ async function getUserCompletedQuizzes(chatId) {
             }
         }
     } catch (err) {
-        console.warn(`getUserCompletedQuizzes Redis error for ${strId}:`, err.message);
+        console.warn(`getUserCompletedQuizzes Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return result;
 }
@@ -216,7 +229,7 @@ async function markQuizCompleted(chatId, blockId) {
             await statsEngine.kvCommand(['SADD', `gm:user:${strId}:quiz_completed`, cleanId]);
         }
     } catch (err) {
-        console.warn(`markQuizCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`markQuizCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return true;
 }
@@ -239,7 +252,7 @@ async function markAllQuizzesCompleted(chatId, blockIds = []) {
             await statsEngine.kvCommand(['SADD', `gm:user:${strId}:quiz_completed`, ...cleanIds]);
         }
     } catch (err) {
-        console.warn(`markAllQuizzesCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`markAllQuizzesCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return cleanIds.length;
 }
@@ -261,7 +274,7 @@ async function unmarkQuizCompleted(chatId, blockId) {
             await statsEngine.kvCommand(['SREM', `gm:user:${strId}:quiz_completed`, cleanId]);
         }
     } catch (err) {
-        console.warn(`unmarkQuizCompleted Redis error for ${strId}:`, err.message);
+        console.warn(`unmarkQuizCompleted Redis error for ${strId}:`, safeErrorLabel(err));
     }
     return true;
 }
@@ -297,7 +310,7 @@ async function getAllQuizUsers() {
             }
         }
     } catch (err) {
-        console.warn('getAllQuizUsers Redis error:', err.message);
+        console.warn('getAllQuizUsers Redis error:', safeErrorLabel(err));
     }
 
     const rawAdminIds = (process.env.ADMIN_CHAT_ID || process.env.TELEGRAM_CHAT_ID || '').trim();
@@ -306,7 +319,7 @@ async function getAllQuizUsers() {
         users.add(adm);
     }
 
-    return Array.from(users).filter(Boolean);
+    return Array.from(users).filter(id => id && !id.startsWith('-'));
 }
 
 /**
@@ -389,7 +402,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
         };
     }
 
-    const cacheKey = sid;
+    const cacheKey = hashCacheKey(sid);
 
     if (!forceRefresh && quizCacheMemory.has(cacheKey)) {
         const cached = quizCacheMemory.get(cacheKey);
@@ -445,7 +458,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
                 for (const m of courseMatches) {
                     const cId = m[1];
                     // Фильтруем курсы: берем только текущий учебный год 26-27 (чтобы не парсить архивные прошлые курсы)
-                    if (cId && cId.includes('26-27')) {
+                    if (cId && /^[A-Za-z0-9:+_.-]{1,128}$/.test(cId) && !cId.includes('..') && cId.includes('26-27')) {
                         activeCourseIds.add(cId);
                     }
                 }
@@ -462,7 +475,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
                 }
             }
         } catch (err) {
-            console.warn('Dashboard fetch error, using default courses:', err.message);
+            console.warn('Dashboard fetch error, using default courses:', safeErrorLabel(err));
         }
 
         const allQuizzes = [];
@@ -471,6 +484,9 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
         // 2. Сканируем курсы параллельно
         const fetchPromises = coursesToScan.map(async (course) => {
             try {
+                if (!course || typeof course.id !== 'string' || !/^[A-Za-z0-9:+_.-]{1,128}$/.test(course.id) || course.id.includes('..')) {
+                    return;
+                }
                 const courseUrl = `https://learn.astanait.edu.kz/courses/${course.id}/course/`;
                 const res = await fetch(courseUrl, {
                     headers,
@@ -486,6 +502,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
 
                 while ((match = blockRegex.exec(html)) !== null) {
                     const blockId = match[1];
+                    if (!blockId || !/^[A-Za-z0-9:@_+.-]{1,256}$/.test(blockId) || blockId.includes('..')) continue;
                     const rawTitle = match[2].replace(/\s+/g, ' ').trim();
                     const detailsHtml = match[3];
 
@@ -529,7 +546,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
                     }
                 }
             } catch (err) {
-                console.error(`Ошибка проверки курса ${course.id}:`, err.message);
+                console.error(`Ошибка проверки курса ${course.id}:`, safeErrorLabel(err));
             }
         });
 
@@ -559,7 +576,7 @@ async function getUpcomingQuizzes(sessionId, forceRefresh = false) {
         }
         return {
             ok: false,
-            error: `Ошибка при проверке квизов: ${err.message}`,
+            error: 'Не удалось получить квизы. Попробуйте позже.',
             sessionExpired: false,
             quizzes: []
         };
@@ -586,7 +603,7 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
                    `Пожалуйста, войдите в <a href="https://learn.astanait.edu.kz">learn.astanait.edu.kz</a> через Microsoft SSO, скопируйте cookie <code>sessionid</code> и отправьте боту команду:\n<code>/set_cookie ВАШ_SESSION_ID</code>\n\n` +
                    `💡 <i>Сессия будет автоматически сохранена в Telegram storage, и утренние напоминания продолжат работать без сбоев.</i>`;
         }
-        return `❌ <b>Ошибка при проверке квизов:</b>\n${result?.error || 'Неизвестная ошибка'}`;
+        return `❌ <b>Ошибка при проверке квизов:</b>\n${esc(result?.error || 'Неизвестная ошибка')}`;
     }
 
     let staleBanner = '';
@@ -606,8 +623,8 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
         }
         let compText = staleBanner + `📋 <b>Ваши сданные квизы Learn (${completed.length}):</b>\n\n`;
         for (const item of completed) {
-            compText += `✅ <b>${item.courseName}</b>\n` +
-                        `• <a href="${item.link}">${item.title}</a>\n\n`;
+            compText += `✅ <b>${esc(item.courseName)}</b>\n` +
+                        `• <a href="${esc(item.link)}">${esc(item.title)}</a>\n\n`;
         }
         compText += `<i>💡 Эти квизы скрыты из напоминаний и утренней сводки. Чтобы вернуть квиз в активные, выберите его в меню ниже.</i>`;
         return compText;
@@ -628,7 +645,7 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
 
     if (upcoming.length === 0 && (!past.length || targetCourse)) {
         if (targetCourse) {
-            return staleBanner + `ℹ️ <b>По предмету «${targetCourse}» активных квизов не найдено!</b> 🥳`;
+            return staleBanner + `ℹ️ <b>По предмету «${esc(targetCourse)}» активных квизов не найдено!</b> 🥳`;
         }
         if (result.completedCount && result.completedCount > 0) {
             return isGauharUser
@@ -643,8 +660,13 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
 
     // Режим текущей недели (по умолчанию)
     if (viewMode === 'week' && !targetCourse) {
-        const endOfWeek = getEndOfWeek();
-        const weekQuizzes = upcoming.filter(q => new Date(q.dueDate) <= endOfWeek);
+        const now = new Date();
+        const endOfWeek = getEndOfWeek(now);
+        const weekQuizzes = upcoming.filter(q => {
+            if (q.isPast) return false;
+            const due = new Date(q.dueDate);
+            return !Number.isNaN(due.getTime()) && due >= now && due <= endOfWeek;
+        });
 
         if (weekQuizzes.length === 0) {
             let emptyWeekMsg = isGauharUser
@@ -699,7 +721,7 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
                     badge = `⏳ через ${item.diffDays} дн.`;
                 }
 
-                msg += `📝 <b>${item.courseName}</b> — <a href="${item.link}">${item.title}</a>\n` +
+                msg += `📝 <b>${esc(item.courseName)}</b> — <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                        `⏰ До <b>${astanaTime}</b> (${badge})\n\n`;
             }
         }
@@ -717,7 +739,7 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
 
     // Режим всего семестра ('all') или фильтр по курсу
     let msg = targetCourse
-        ? `🔍 <b>Квизы по предмету: ${targetCourse}</b>\n\n`
+        ? `🔍 <b>Квизы по предмету: ${esc(targetCourse)}</b>\n\n`
         : (isGauharUser
             ? `📋 <b>Все квизы learn.astanait.edu.kz на семестр для Гаухар:</b> 🧠\n\n`
             : `📋 <b>Все квизы learn.astanait.edu.kz на семестр:</b>\n\n`);
@@ -747,8 +769,8 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
                 remainingText = `⚠️ <b>дедлайн сегодня</b>`;
             }
 
-            msg += `\n📚 <b>${item.courseName}</b>\n` +
-                   `📝 <a href="${item.link}">${item.title}</a>\n` +
+            msg += `\n📚 <b>${esc(item.courseName)}</b>\n` +
+                   `📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                    `⏰ Дедлайн: <b>${astanaTime}</b> (${remainingText})\n`;
         }
         if (upcoming.length > displayLimit) {
@@ -777,8 +799,8 @@ function formatQuizzesMessage(result, isGauharUser = false, showCompletedOnly = 
                 minute: '2-digit'
             }).format(dateObj);
 
-            msg += `\n📚 ${item.courseName}\n` +
-                   `📝 <a href="${item.link}">${item.title}</a>\n` +
+            msg += `\n📚 ${esc(item.courseName)}\n` +
+                   `📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n` +
                    `⏰ Был дедлайн: ${astanaTime} (завершён)\n`;
         }
     }
@@ -815,8 +837,8 @@ function formatCriticalHourAlert(quiz, isGauharUser = false) {
         text = `⏰ <b>Горящий дедлайн: остался 1 час</b>\n\n` +
             `👩‍🎓 <b>Гаухар, мы знаем, что ты забыла!</b> 🚨\n` +
             `Если твоя память тебя опять подводит — до закрытия квиза осталось всего ${remainingStr}!\n\n` +
-            `📚 <b>Курс:</b> ${quiz.courseName}\n` +
-            `📝 <b>Квиз:</b> <a href="${quiz.link}">${quiz.title}</a>\n` +
+            `📚 <b>Курс:</b> ${esc(quiz.courseName)}\n` +
+            `📝 <b>Квиз:</b> <a href="${esc(quiz.link)}">${esc(quiz.title)}</a>\n` +
             `⏰ <b>Точный дедлайн:</b> <b>${astanaTime}</b> (Алматы)\n\n` +
             `⚡️ <i>После окончания времени сдать работу будет невозможно.</i>`;
         buttonText = '🚀 Спасти оценку прямо сейчас';
@@ -824,8 +846,8 @@ function formatCriticalHourAlert(quiz, isGauharUser = false) {
         text = `⏰ <b>Горящий дедлайн: остался 1 час</b>\n\n` +
             `⚠️ <b>Внимание:</b> до закрытия квиза на <a href="https://learn.astanait.edu.kz">learn.astanait.edu.kz</a> осталось ${remainingStr}.\n` +
             `После окончания времени попытка сгорит, сдать квиз позже будет невозможно.\n\n` +
-            `📚 <b>Курс:</b> ${quiz.courseName}\n` +
-            `📝 <b>Квиз:</b> <a href="${quiz.link}">${quiz.title}</a>\n` +
+            `📚 <b>Курс:</b> ${esc(quiz.courseName)}\n` +
+            `📝 <b>Квиз:</b> <a href="${esc(quiz.link)}">${esc(quiz.title)}</a>\n` +
             `⏰ <b>Точный дедлайн:</b> <b>${astanaTime}</b> (Алматы)\n\n` +
             `⚡️ <i>Перейдите по ссылке ниже и сдайте работу вовремя.</i>`;
     }

@@ -26,20 +26,56 @@ function estimateFinalProbability(needScore, isAdmitted = true) {
     }
 }
 
+function calcRequiredFinal(target, regScore) {
+    return Math.ceil(Number(((target - regScore) / 0.4).toFixed(6)));
+}
+
+function parseScoreField(raw) {
+    if (raw === null || raw === undefined) {
+        return { provided: false, value: null, invalid: false };
+    }
+    const trimmed = String(raw).trim();
+    if (trimmed === '') {
+        return { provided: false, value: null, invalid: false };
+    }
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+        return { provided: true, value: num, invalid: true };
+    }
+    return { provided: true, value: num, invalid: false };
+}
+
 /**
  * Evaluates a single subject
  */
 function evaluateSubject(sub) {
-    const rm = Number.isFinite(parseFloat(sub.regmid)) ? parseFloat(sub.regmid) : null;
-    const re = Number.isFinite(parseFloat(sub.regend)) ? parseFloat(sub.regend) : null;
-    const finalVal = (sub.final !== null && sub.final !== undefined && String(sub.final).trim() !== '' && Number.isFinite(parseFloat(sub.final)))
-        ? parseFloat(sub.final)
-        : null;
+    const rmParsed = parseScoreField(sub && sub.regmid);
+    const reParsed = parseScoreField(sub && sub.regend);
+    const finalParsed = parseScoreField(sub && sub.final);
 
-    if (rm === null && re === null) {
+    if (rmParsed.invalid || reParsed.invalid || finalParsed.invalid) {
         return {
             valid: false,
-            name: sub.name || '',
+            invalidRange: true,
+            name: (sub && sub.name) || '',
+            regmid: rmParsed.value,
+            regend: reParsed.value,
+            final: finalParsed.value,
+            regterm: 0,
+            isAdmitted: false,
+            prob70: 0.0,
+            prob90: 0.0,
+            need70: Infinity,
+            need90: Infinity,
+            hasFinal: false,
+            total: 0
+        };
+    }
+
+    if (!rmParsed.provided && !reParsed.provided) {
+        return {
+            valid: false,
+            name: (sub && sub.name) || '',
             regterm: 0,
             isAdmitted: true,
             prob70: 1.0,
@@ -51,8 +87,29 @@ function evaluateSubject(sub) {
         };
     }
 
-    const regmid = rm ?? 0;
-    const regend = re ?? 0;
+    // Partial input (only regmid or only regend entered): wait for both before computing admission/odds
+    if (!rmParsed.provided || !reParsed.provided) {
+        return {
+            valid: false,
+            partial: true,
+            name: (sub && sub.name) || '',
+            regmid: rmParsed.value,
+            regend: reParsed.value,
+            final: finalParsed.value,
+            regterm: 0,
+            isAdmitted: true,
+            prob70: 1.0,
+            prob90: 1.0,
+            need70: 50,
+            need90: 50,
+            hasFinal: false,
+            total: 0
+        };
+    }
+
+    const regmid = rmParsed.value;
+    const regend = reParsed.value;
+    const finalVal = finalParsed.provided ? finalParsed.value : null;
     const regterm = (regmid + regend) / 2;
     const regScore = (regmid * 0.3) + (regend * 0.3);
 
@@ -114,11 +171,10 @@ function evaluateSubject(sub) {
     }
 
     // Prediction mode
+    const need70 = Math.max(50, calcRequiredFinal(70, regScore));
+    const need90 = Math.max(50, calcRequiredFinal(90, regScore));
     const rawNeed70 = (70 - regScore) / 0.4;
     const rawNeed90 = (90 - regScore) / 0.4;
-
-    const need70 = Math.max(50, Math.ceil(rawNeed70));
-    const need90 = Math.max(50, Math.ceil(rawNeed90));
 
     const prob70 = estimateFinalProbability(need70, isAdmitted);
     const prob90 = estimateFinalProbability(need90, isAdmitted);
@@ -224,16 +280,35 @@ function parseLmsGradeText(text) {
     }
     if (rmIndices.length === 0) return [];
 
+    const registerLineRegex = /Register\s*(?:Midterm|Endterm|Term|Final)/i;
     const blocks = [];
     for (let k = 0; k < rmIndices.length; k++) {
-        const start = (k === 0) ? 0 : Math.max(0, rmIndices[k] - 5);
-        const end = (k === rmIndices.length - 1) ? allLines.length : Math.max(0, rmIndices[k + 1] - 5);
+        let start = 0;
+        if (k > 0) {
+            start = rmIndices[k - 1] + 1;
+            for (let j = rmIndices[k] - 1; j > rmIndices[k - 1]; j--) {
+                if (registerLineRegex.test(allLines[j])) {
+                    start = j + 1;
+                    break;
+                }
+            }
+        }
+        let end = allLines.length;
+        if (k < rmIndices.length - 1) {
+            end = rmIndices[k + 1];
+            for (let j = rmIndices[k + 1] - 1; j > rmIndices[k]; j--) {
+                if (registerLineRegex.test(allLines[j])) {
+                    end = j + 1;
+                    break;
+                }
+            }
+        }
         blocks.push(allLines.slice(start, end).join('\n'));
     }
 
     for (const block of blocks) {
-        const rmMatch = block.match(/Register\s*Midterm\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
-        const reMatch = block.match(/Register\s*Endterm\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
+        const rmMatch = block.match(/Register\s*Midterm\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
+        const reMatch = block.match(/Register\s*Endterm\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
         if (!rmMatch && !reMatch) continue;
 
         const teacherMatch = block.match(/Teacher\s*[:\-]\s*([^\r\n]+)/i);
@@ -264,8 +339,10 @@ function parseLmsGradeText(text) {
 
         const rm = rmMatch ? parseFloat(rmMatch[1]) : 0;
         const re = reMatch ? parseFloat(reMatch[1]) : 0;
-        const rfMatch = block.match(/Register\s*Final\s*[-–—>:\s]+(\d+(?:\.\d+)?)/i);
-        const final = (rfMatch && parseFloat(rfMatch[1]) > 0) ? parseFloat(rfMatch[1]) : '';
+        if (rm < 0 || rm > 100 || re < 0 || re > 100) continue;
+        const rfMatch = block.match(/Register\s*Final\s*[-–—>:\s]+(-?\d+(?:\.\d+)?)/i);
+        const rfVal = rfMatch ? parseFloat(rfMatch[1]) : null;
+        const final = (rfVal !== null && rfVal > 0 && rfVal <= 100) ? rfVal : '';
 
         results.push({
             id: 'sub_' + Math.random().toString(36).substring(2, 9),
@@ -293,6 +370,17 @@ if (typeof window !== 'undefined') {
     ];
 
     let subjectsState = [];
+    let trackerTelemetryTimer = null;
+
+    function scheduleTrackerCalculationTelemetry() {
+        clearTimeout(trackerTelemetryTimer);
+        if (typeof window.trackCalculation !== 'function') return;
+        const odds = calculateOverallScholarshipOdds(subjectsState);
+        if (!odds || odds.subjectsCount === 0) return;
+        trackerTelemetryTimer = setTimeout(() => {
+            window.trackCalculation('tracker');
+        }, 1200);
+    }
 
     function saveState() {
         try {
@@ -477,7 +565,13 @@ if (typeof window !== 'undefined') {
             card.className = 'subject-card';
 
             let footerHTML = '';
-            if (evalResult.valid) {
+            if (evalResult.invalidRange) {
+                footerHTML = `
+                    <div class="subject-metrics-footer">
+                        <div><span class="metric-pill pill-blocked">✕ ${escapeHTML(getTranslation('error_invalid'))}</span></div>
+                    </div>
+                `;
+            } else if (evalResult.valid) {
                 const regtermStr = evalResult.regterm.toFixed(1);
                 const admittedBadge = evalResult.isAdmitted
                     ? `<span class="metric-pill pill-admitted">✓ ${getTranslation('tracker_status_admitted')} (${regtermStr})</span>`
@@ -488,8 +582,11 @@ if (typeof window !== 'undefined') {
                     target70HTML = `<span class="metric-target-70 target-impossible">70+: <strong>✕</strong></span>`;
                 } else if (evalResult.hasFinal) {
                     const totalStr = evalResult.total.toFixed(1);
-                    const is70 = evalResult.total >= 70;
-                    target70HTML = `<span class="metric-target-70 ${is70 ? 'target-easy' : 'target-hard'}">Итоговый балл: <strong>${totalStr}</strong> ${is70 ? '✓' : '✕'}</span>`;
+                    const passedExam = evalResult.final >= 50;
+                    const is70 = passedExam && evalResult.total >= 70;
+                    const icon = is70 ? '✓' : '✕';
+                    const statusCls = is70 ? 'target-easy' : (passedExam ? 'target-hard' : 'target-impossible');
+                    target70HTML = `<span class="metric-target-70 ${statusCls}">Итоговый балл: <strong>${totalStr}</strong> ${icon}${!passedExam ? ' (FX)' : ''}</span>`;
                 } else {
                     const need70 = evalResult.need70;
                     const styleClass = need70 > 100 ? 'target-impossible' : need70 <= 60 ? 'target-easy' : need70 <= 80 ? '' : 'target-hard';
@@ -517,6 +614,10 @@ if (typeof window !== 'undefined') {
                 `;
             }
 
+            const rmBad = parseScoreField(sub.regmid).invalid;
+            const reBad = parseScoreField(sub.regend).invalid;
+            const fnBad = parseScoreField(sub.final).invalid;
+
             card.innerHTML = `
                 <div class="subject-card-header">
                     <input type="text" class="subject-name-input" value="${escapeHTML(sub.name)}" placeholder="${getTranslation('tracker_subject_name')}" aria-label="${getTranslation('tracker_subject_name')}">
@@ -525,15 +626,15 @@ if (typeof window !== 'undefined') {
                 <div class="subject-inputs-grid">
                     <div class="field-group">
                         <label>${getTranslation('tracker_regmid')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-regmid" placeholder="0-100" value="${sub.regmid !== '' ? sub.regmid : ''}">
+                        <input type="number" min="0" max="100" class="field-input input-regmid" placeholder="0-100" value="${escapeHTML(sub.regmid !== '' ? sub.regmid : '')}"${rmBad ? ' style="border-color: #dc3545;"' : ''}>
                     </div>
                     <div class="field-group">
                         <label>${getTranslation('tracker_regend')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-regend" placeholder="0-100" value="${sub.regend !== '' ? sub.regend : ''}">
+                        <input type="number" min="0" max="100" class="field-input input-regend" placeholder="0-100" value="${escapeHTML(sub.regend !== '' ? sub.regend : '')}"${reBad ? ' style="border-color: #dc3545;"' : ''}>
                     </div>
                     <div class="field-group">
                         <label>${getTranslation('tracker_final_optional')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-final" placeholder="0-100" value="${sub.final !== '' ? sub.final : ''}">
+                        <input type="number" min="0" max="100" class="field-input input-final" placeholder="0-100" value="${escapeHTML(sub.final !== '' ? sub.final : '')}"${fnBad ? ' style="border-color: #dc3545;"' : ''}>
                     </div>
                 </div>
                 ${footerHTML}
@@ -557,6 +658,7 @@ if (typeof window !== 'undefined') {
                 sub.final = finalInput.value.trim();
                 saveState();
                 render();
+                scheduleTrackerCalculationTelemetry();
             };
 
             rmInput.addEventListener('input', handleScoreInput);
@@ -625,15 +727,14 @@ if (typeof window !== 'undefined') {
                 render();
                 closeImport();
                 showToast(getTranslation('tracker_import_success', { count: parsed.length }));
+                clearTimeout(trackerTelemetryTimer);
+                if (typeof window.trackCalculation === 'function') {
+                    window.trackCalculation('tracker');
+                }
             } else {
                 alert('Не удалось распознать данные. Убедитесь, что в тексте есть строки Register Midterm / Register Endterm');
             }
         });
-
-        // Track telemetry
-        if (typeof window.trackCalculation === 'function') {
-            window.trackCalculation('tracker');
-        }
     });
 
     // Re-render when language toggle triggers applyTranslations

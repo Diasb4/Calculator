@@ -1,4 +1,5 @@
 // server.js
+const { safeErrorLabel } = require('./api/_lib/util.js');
 // Standalone HTTP server for GradeMaster (VPS / Docker): serves the public site and
 // the API handlers, and, when enabled, runs the Telegram bot in long-polling mode
 // and the reminder cron in-process.
@@ -13,7 +14,7 @@ const { getBotToken, getAdminChatIds, isProduction } = require('./api/_lib/util.
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT_DIR = __dirname;
-const MAX_BODY_BYTES = 1048576;
+const MAX_BODY_BYTES = 262144;
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -46,7 +47,8 @@ const API_ROUTES = {
     '/api/cron': path.join(ROOT_DIR, 'api', 'cron.js'),
     '/api/stats': path.join(ROOT_DIR, 'api', 'stats.js'),
     '/api/analytics/events': path.join(ROOT_DIR, 'api', 'analytics', 'events.js'),
-    '/api/quizzes': path.join(ROOT_DIR, 'api', 'quizzes.js')
+    '/api/quizzes': path.join(ROOT_DIR, 'api', 'quizzes.js'),
+    '/api/support': path.join(ROOT_DIR, 'api', 'support.js')
 };
 
 /**
@@ -95,7 +97,9 @@ async function parseRequestBody(req) {
             size += chunk.length;
             if (size > MAX_BODY_BYTES) {
                 req.bodyTooLarge = true;
+                req.body = {};
                 chunks.length = 0;
+                resolve();
                 return;
             }
             chunks.push(chunk);
@@ -139,6 +143,7 @@ function resolvePublicPath(pathname) {
     let decoded;
     try {
         decoded = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
+        if (decoded === '/support' || decoded === '/support/') decoded = '/main/Support.html';
     } catch {
         return null;
     }
@@ -199,8 +204,12 @@ function sendFile(res, filePath, pathname) {
 /**
  * Main HTTP request dispatcher
  */
-const server = http.createServer(async (req, res) => {
+const server = http.createServer({
+    maxHeaderSize: 8192, headersTimeout: 10000, requestTimeout: 30000,
+    keepAliveTimeout: 5000, connectionsCheckingInterval: 1000
+}, async (req, res) => {
     enhanceResponse(res);
+    for (const { key, value } of SECURITY_HEADERS) res.setHeader(key, value);
 
     let parsedUrl;
     try {
@@ -212,18 +221,15 @@ const server = http.createServer(async (req, res) => {
     req.query = Object.fromEntries(parsedUrl.searchParams.entries());
     const pathname = parsedUrl.pathname || '/';
 
-    // CORS preflight and headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-    res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, x-telegram-bot-api-secret-token');
-
-    if (req.method === 'OPTIONS') {
-        res.statusCode = 200;
-        return res.end();
-    }
-
     // Health check
     if (pathname === '/health' || pathname === '/api/health') {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Allow', 'GET, HEAD, OPTIONS');
+        if (req.method === 'OPTIONS') return res.status(200).end();
+        if (!['GET', 'HEAD'].includes(req.method)) return res.status(405).json({ ok: false, error: 'Method not allowed' });
+        if (isProduction() && statsEngine.getKvBackend() === 'redis' && await statsEngine.kvCommand(['PING'], 1000) !== 'PONG') {
+            return res.status(503).json({ ok: false, status: 'storage_unavailable' });
+        }
         return res.json({
             ok: true,
             status: 'healthy',
@@ -237,6 +243,9 @@ const server = http.createServer(async (req, res) => {
 
     // Dispatch API routes
     if (pathname.startsWith('/api/')) {
+        res.setHeader('Cache-Control', 'no-store');
+        const handlerPath = API_ROUTES[pathname];
+        if (!handlerPath) return res.status(404).json({ ok: false, error: 'API route not found' });
         // Without a trusted reverse proxy in front, client-supplied forwarding headers are spoofable.
         if (process.env.TRUST_PROXY !== '1') {
             req.headers['x-forwarded-for'] = req.socket.remoteAddress || 'unknown';
@@ -250,13 +259,12 @@ const server = http.createServer(async (req, res) => {
             return res.json({ ok: false, error: 'Payload too large' });
         }
 
-        const handlerPath = API_ROUTES[pathname];
         if (handlerPath) {
             try {
                 const handler = require(handlerPath);
                 return await handler(req, res);
             } catch (err) {
-                console.error(`API Route Error [${pathname}]:`, err);
+                console.error(`API Route Error [${pathname}]: request failed`);
                 if (!res.headersSent) {
                     res.statusCode = 500;
                     return res.json({ ok: false, error: 'Internal Server Error' });
@@ -269,9 +277,16 @@ const server = http.createServer(async (req, res) => {
         return res.json({ ok: false, error: `API route ${pathname} not found` });
     }
 
-    // Static files
+    // Static files never accept writes or unexpected methods.
+    res.setHeader('Allow', 'GET, HEAD, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(200).end();
+    if (!['GET', 'HEAD'].includes(req.method)) return res.status(405).end('Method not allowed');
     serveStatic(req, res, pathname);
 });
+server.maxHeadersCount = 100;
+server.maxRequestsPerSocket = 100;
+server.maxConnections = 256;
+server.setTimeout(120000, socket => socket.destroy());
 
 /** First configuration problem that makes a production start unsafe, or null. */
 function validateProductionEnv() {
@@ -287,6 +302,9 @@ function validateProductionEnv() {
     if (!statsEngine.getKvBackend()) {
         return 'no KV backend: set REDIS_URL or KV_REST_API_URL + KV_REST_API_TOKEN';
     }
+    if (statsEngine.getKvBackend() === 'redis' && process.env.KV_ENVIRONMENT !== statsEngine.getStorageEnvironment()) {
+        return 'KV_ENVIRONMENT must match the deployment environment for Redis';
+    }
     if (process.env.BOT_POLLING !== 'true' && (process.env.TELEGRAM_SECRET_TOKEN || '').length < 32) {
         return 'TELEGRAM_SECRET_TOKEN must be at least 32 characters in webhook mode';
     }
@@ -301,7 +319,7 @@ if (require.main === module) {
             process.exit(1);
         }
     }
-    process.on('unhandledRejection', (err) => console.error('Unhandled rejection:', err));
+    process.on('unhandledRejection', (err) => console.error('Unhandled rejection:', safeErrorLabel(err)));
 
     const bot = process.env.BOT_POLLING === 'true' ? require('./api/bot/index.js') : null;
     let cronTimeout = null;
@@ -322,7 +340,7 @@ if (require.main === module) {
                     console.log(`⏰ Cron: users=${r.usersChecked ?? 0} critical=${r.criticalSent ?? 0} daily=${r.dailySent ?? 0} evening=${r.eveningSent ?? 0}`);
                 }
             } catch (err) {
-                console.warn('Background cron run error:', err.message);
+                console.warn('Background cron run error:', safeErrorLabel(err));
             }
         })();
         try {
@@ -362,7 +380,7 @@ if (require.main === module) {
             await new Promise(resolve => server.close(() => resolve()));
             await statsEngine.closeKv();
         } catch (err) {
-            console.error('Shutdown error:', err.message);
+            console.error('Shutdown error:', safeErrorLabel(err));
         }
         process.exit(0);
     }

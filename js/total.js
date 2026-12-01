@@ -181,9 +181,6 @@ function loadFromShareLink() {
     const urlParams = new URLSearchParams(window.location.search);
     let shareData = null;
 
-    let shareLinks = {};
-    try { shareLinks = JSON.parse(readPreference('gradeMaster_shareLinks') || '{}') || {}; } catch { /* Ignore corrupt saved links. */ }
-
     const dParam = urlParams.get('d') || urlParams.get('data');
     if (dParam) {
         try {
@@ -204,18 +201,8 @@ function loadFromShareLink() {
             m: urlParams.get('m') || urlParams.get('mode')
         };
     } else if (urlParams.has('share')) {
-        const shareId = urlParams.get('share');
-        shareData = shareLinks[shareId];
-        if (!shareData) {
-            showComment(translationHTML('invalid_link'), 'danger');
-            return false;
-        }
-        if (shareData.expires && Date.now() > shareData.expires) {
-            delete shareLinks[shareId];
-            savePreference('gradeMaster_shareLinks', JSON.stringify(shareLinks));
-            showComment(translationHTML('expired_link'), 'danger');
-            return false;
-        }
+        showComment(translationHTML('invalid_link'), 'danger');
+        return false;
     }
 
     if (!shareData) return false;
@@ -282,13 +269,23 @@ function pick(arr) {
     return arr;
 }
 
+function parseStrictNumber(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed === '') return null;
+    return Number(trimmed);
+}
+
+function calcRequiredFinal(target, regScore) {
+    return Math.ceil(Number(((target - regScore) / 0.4).toFixed(6)));
+}
+
 function calculate() {
-    const regmid = parseFloat(document.getElementById('regmid').value);
-    const regend = parseFloat(document.getElementById('regend').value);
+    const regmid = parseStrictNumber(document.getElementById('regmid').value);
+    const regend = parseStrictNumber(document.getElementById('regend').value);
     const regtermInput = document.getElementById('regterm').value;
-    const regtermDirect = regtermInput === '' ? null : parseFloat(regtermInput);
-    const finalInput = document.getElementById('final').value;
-    const final = finalInput === '' ? 0 : parseFloat(finalInput);
+    const regtermDirect = parseStrictNumber(regtermInput);
+    const finalInput = String(document.getElementById('final').value ?? '').trim();
+    const final = finalInput === '' ? 0 : parseStrictNumber(finalInput);
     const resultDiv = document.getElementById('result');
 
     // Создаем объект для перевода ключей в текст
@@ -332,26 +329,31 @@ function calculate() {
     let regterm;
     let regtermSource = "";
 
-    if (regtermDirect !== null && !isNaN(regtermDirect)) {
-        // Используем прямой ввод РегТерма
-        regterm = regtermDirect;
-        regtermSource = getTranslation('regterm_direct_input');
-
-        // Проверяем валидность прямого ввода РегТерма
-        if (regterm < 0 || regterm > 100) {
+    if (regtermDirect !== null) {
+        // Проверяем валидность прямого ввода РегТерма (без молчаливого отката при NaN)
+        if (!Number.isFinite(regtermDirect) || regtermDirect < 0 || regtermDirect > 100) {
+            resultDiv.className = 'result danger show';
+            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('regterm_invalid')}</p>`;
+            return;
+        }
+        // Если дополнительно введены РегМид/РегЭнд, они также должны быть в диапазоне 0..100
+        if ((regmid !== null && (!Number.isFinite(regmid) || regmid < 0 || regmid > 100)) ||
+            (regend !== null && (!Number.isFinite(regend) || regend < 0 || regend > 100))) {
             resultDiv.className = 'result danger show';
             resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
             return;
         }
+        regterm = regtermDirect;
+        regtermSource = getTranslation('regterm_direct_input');
     } else {
         // Вычисляем РегТерм из РегМида и РегЭнда
-        if (isNaN(regmid) || isNaN(regend)) {
+        if (regmid === null || regend === null) {
             resultDiv.className = 'result danger show';
             resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].empty)}</p>`;
             return;
         }
 
-        if (regmid < 0 || regmid > 100 || regend < 0 || regend > 100) {
+        if (!Number.isFinite(regmid) || !Number.isFinite(regend) || regmid < 0 || regmid > 100 || regend < 0 || regend > 100) {
             resultDiv.className = 'result danger show';
             resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
             return;
@@ -372,34 +374,31 @@ function calculate() {
         let predictionHTML = `<h2>🔮 ${pick(commentTexts[mode].prediction)}</h2>`;
         predictionHTML += `<p style="margin-bottom: 15px;"><strong>${translationHTML('regterm_display', {value: regterm.toFixed(2), source: ''})}${translationHTML(regtermDirect !== null ? 'regterm_direct_input' : 'regterm_calculated')}</strong></p>`;
 
-        // Проверка критических условий
-        if (regtermDirect === null) {
-            // Только при вычислении из РегМида и РегЭнда проверяем отдельные компоненты
-            if (regmid < 25) {
-                resultDiv.className = 'result danger show';
-                const msgKey = mode === 'evil'
-                    ? 'regmid_below_25'
-                    : mode === 'serious'
-                        ? 'regmid_below_minimum'
-                        : 'regmid_below_25_standard';
-                const msg = translationHTML(msgKey);
-                predictionHTML += `<p>${msg}</p><p><strong>${pick(commentTexts[mode].alreadyFailed)}</strong></p>`;
-                resultDiv.innerHTML = predictionHTML;
-                return;
-            }
+        // Проверка критических условий (в т.ч. если regmid/regend заполнены вместе с regtermDirect)
+        if (regmid !== null && regmid < 25) {
+            resultDiv.className = 'result danger show';
+            const msgKey = mode === 'evil'
+                ? 'regmid_below_25'
+                : mode === 'serious'
+                    ? 'regmid_below_minimum'
+                    : 'regmid_below_25_standard';
+            const msg = translationHTML(msgKey);
+            predictionHTML += `<p>${msg}</p><p><strong>${pick(commentTexts[mode].alreadyFailed)}</strong></p>`;
+            resultDiv.innerHTML = predictionHTML;
+            return;
+        }
 
-            if (regend < 25) {
-                resultDiv.className = 'result danger show';
-                const msgKey = mode === 'evil'
-                    ? 'regend_below_25_evil'
-                    : mode === 'serious'
-                        ? 'regend_below_25_serious'
-                        : 'regend_below_25_standard';
-                const msg = translationHTML(msgKey);
-                predictionHTML += `<p>${msg}</p><p><strong>${pick(commentTexts[mode].alreadyFailed)}</strong></p>`;
-                resultDiv.innerHTML = predictionHTML;
-                return;
-            }
+        if (regend !== null && regend < 25) {
+            resultDiv.className = 'result danger show';
+            const msgKey = mode === 'evil'
+                ? 'regend_below_25_evil'
+                : mode === 'serious'
+                    ? 'regend_below_25_serious'
+                    : 'regend_below_25_standard';
+            const msg = translationHTML(msgKey);
+            predictionHTML += `<p>${msg}</p><p><strong>${pick(commentTexts[mode].alreadyFailed)}</strong></p>`;
+            resultDiv.innerHTML = predictionHTML;
+            return;
         }
 
         if (regterm < 50) {
@@ -426,13 +425,13 @@ function calculate() {
         }
 
         // Для прохода (Total >= 50 и Final >= 50)
-        const minForPass = Math.max(50, (50 - regScore) / 0.4);
+        const minForPass = Math.max(50, calcRequiredFinal(50, regScore));
 
         // Для обычной стипендии (Total >= 70)
-        const minForScholarship = (70 - regScore) / 0.4;
+        const minForScholarship = calcRequiredFinal(70, regScore);
 
         // Для повышенной стипендии (Total >= 90)
-        const minForHighScholarship = (90 - regScore) / 0.4;
+        const minForHighScholarship = calcRequiredFinal(90, regScore);
 
         resultDiv.className = 'result warning show';
 
@@ -454,9 +453,9 @@ function calculate() {
                 else if (minForPass >= 70) passComment = translationHTML('standard_pass_comment_medium');
                 else passComment = translationHTML('standard_pass_comment_easy');
             }
-            predictionHTML += `<p>${passEmoji} ${translationHTML('minimum_points', {value: minForPass.toFixed(1)})}${passComment}</p>`;
+            predictionHTML += `<p>${passEmoji} ${translationHTML('minimum_points', {value: String(minForPass)})}${passComment}</p>`;
         } else {
-            predictionHTML += `<p>❌ ${translationHTML('impossible_pass', {value: minForPass.toFixed(1)})}</p>`;
+            predictionHTML += `<p>❌ ${translationHTML('impossible_pass', {value: String(minForPass)})}</p>`;
         }
 
         predictionHTML += '<hr style="margin: 15px 0; border: none; border-top: 1px solid #ddd;">';
@@ -477,7 +476,7 @@ function calculate() {
                 else if (minForScholarship >= 80) schComment = translationHTML('standard_scholarship_comment_medium');
                 else schComment = translationHTML('standard_scholarship_comment_easy');
             }
-            predictionHTML += `<p>${schEmoji} ${translationHTML('minimum_points', {value: Math.max(50, minForScholarship).toFixed(1)})}${schComment}</p>`;
+            predictionHTML += `<p>${schEmoji} ${translationHTML('minimum_points', {value: String(Math.max(50, minForScholarship))})}${schComment}</p>`;
         } else {
             const impossibleMsgKey = mode === 'evil'
                 ? 'impossible_scholarship_evil'
@@ -506,7 +505,7 @@ function calculate() {
                 else if (minForHighScholarship >= 85) highSchComment = translationHTML('standard_pass_comment_hard');
                 else highSchComment = translationHTML('high_comment_easy');
             }
-            predictionHTML += `<p>${highSchEmoji} ${translationHTML('minimum_points', {value: Math.max(50, minForHighScholarship).toFixed(1)})}${highSchComment}</p>`;
+            predictionHTML += `<p>${highSchEmoji} ${translationHTML('minimum_points', {value: String(Math.max(50, minForHighScholarship))})}${highSchComment}</p>`;
         } else {
             const impossibleHighMsg = mode === 'evil'
                 ? translationHTML('high_impossible_evil')
@@ -549,11 +548,8 @@ function calculate() {
     // Проверка условий сдачи
     let failed = false;
 
-    if (regtermDirect === null) {
-        // Проверяем отдельные компоненты только если они были введены
-        if (regmid < 25 || regend < 25) {
-            failed = true;
-        }
+    if ((regmid !== null && regmid < 25) || (regend !== null && regend < 25)) {
+        failed = true;
     }
 
     if (regterm < 50 || final < 25 || total < 50 || failed) {
@@ -586,8 +582,21 @@ function calculate() {
 
     const detailsText = translationHTML('details_calculation', {regterm: regterm.toFixed(2), total: total.toFixed(2)});
 
+    // Объясняем причину недопуска, чтобы РегТерм не маскировал РегМид/РегЭнд < 25
+    let reasonHTML = '';
+    if (status === 'danger') {
+        const reasonKey = (key, evil, serious, standard) => (mode === 'evil' ? evil : mode === 'serious' ? serious : standard);
+        if (regmid !== null && regmid < 25) {
+            reasonHTML = `<p>${translationHTML(reasonKey('mid', 'regmid_below_25', 'regmid_below_minimum', 'regmid_below_25_standard'))}</p>`;
+        } else if (regend !== null && regend < 25) {
+            reasonHTML = `<p>${translationHTML(reasonKey('end', 'regend_below_25_evil', 'regend_below_25_serious', 'regend_below_25_standard'))}</p>`;
+        } else if (regterm < 50) {
+            reasonHTML = `<p>${translationHTML(reasonKey('term', 'regterm_below_50', 'regterm_below_50_serious', 'regterm_below_50_standard'))}</p>`;
+        }
+    }
+
     resultDiv.className = `result ${status} show`;
-    resultDiv.innerHTML = message + `<p>${comment}</p><p class="score">${detailsText}</p>`;
+    resultDiv.innerHTML = message + reasonHTML + `<p>${comment}</p><p class="score">${detailsText}</p>`;
     if (typeof window.trackCalculation === 'function') {
         window.trackCalculation('total');
     }

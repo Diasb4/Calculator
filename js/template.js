@@ -7,6 +7,33 @@ const PRESET_SECTIONS = [
 ];
 const MAX_PRESET_ITEMS_PER_SECTION = 50;
 const MAX_PRESET_NAME_LENGTH = 80;
+let targetTelemetryTimer = null;
+
+function hasValidTemplateGrade() {
+    return PRESET_SECTIONS.some(config => {
+        const section = document.getElementById(config.listId);
+        if (!section) return false;
+        return Array.from(section.querySelectorAll('.component-grade')).some(input => {
+            const raw = String(input.value || '').trim();
+            if (raw === '') return false;
+            const val = Number(raw);
+            return Number.isFinite(val) && val >= 0 && val <= 100;
+        });
+    });
+}
+
+function trackTargetCalculation(debounce = false) {
+    clearTimeout(targetTelemetryTimer);
+    if (typeof window.trackCalculation !== 'function') return;
+    if (debounce && !hasValidTemplateGrade()) return;
+    if (debounce) {
+        targetTelemetryTimer = setTimeout(() => {
+            window.trackCalculation('target');
+        }, 1200);
+    } else {
+        window.trackCalculation('target');
+    }
+}
 
 // Добавление нового компонента
 function addComponent(sectionId) {
@@ -25,7 +52,7 @@ function addComponent(sectionId) {
 function removeComponent(button) {
     const componentItem = button.parentElement;
     componentItem.remove();
-    calculateAll(); // Пересчет после удаления
+    calculateAll({ track: false }); // Пересчет после удаления
 }
 
 // Получение префикса для имени компонента
@@ -269,23 +296,82 @@ function initializePresetControls() {
     }
 }
 
-// Расчет всех результатов
-function calculateAll() {
-    // Проверка суммы весов
-    const assignmentsWeight = parseInt(document.getElementById('assignmentsWeight').value) || 0;
-    const quizzesWeight = parseInt(document.getElementById('quizzesWeight').value) || 0;
-    const examsWeight = parseInt(document.getElementById('examsWeight').value) || 0;
+function parseStrictWeight(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed === '') return NaN;
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num >= 0 && num <= 100 ? num : NaN;
+}
 
-    const totalWeight = assignmentsWeight + quizzesWeight + examsWeight;
+// Расчет всех результатов
+function calculateAll(options = {}) {
+    const isTrackable = !options || options.track !== false;
+    const shouldDebounce = Boolean(options && options.debounce === true);
+
+    // Проверка суммы весов (запрещаем отрицательные и некорректные веса)
+    const assignmentsWeightEl = document.getElementById('assignmentsWeight');
+    const quizzesWeightEl = document.getElementById('quizzesWeight');
+    const examsWeightEl = document.getElementById('examsWeight');
+
+    const assignmentsWeight = parseStrictWeight(assignmentsWeightEl.value);
+    const quizzesWeight = parseStrictWeight(quizzesWeightEl.value);
+    const examsWeight = parseStrictWeight(examsWeightEl.value);
+
     const weightError = document.getElementById('weightError');
     const currentWeightSpan = document.getElementById('currentWeight');
 
+    const weightsInvalid = !Number.isFinite(assignmentsWeight) || !Number.isFinite(quizzesWeight) || !Number.isFinite(examsWeight);
+    assignmentsWeightEl.style.borderColor = Number.isFinite(assignmentsWeight) ? '' : '#dc3545';
+    quizzesWeightEl.style.borderColor = Number.isFinite(quizzesWeight) ? '' : '#dc3545';
+    examsWeightEl.style.borderColor = Number.isFinite(examsWeight) ? '' : '#dc3545';
+
+    if (weightsInvalid) {
+        clearTimeout(targetTelemetryTimer);
+        currentWeightSpan.textContent = '!';
+        weightError.style.display = 'block';
+        return;
+    }
+
+    const totalWeight = assignmentsWeight + quizzesWeight + examsWeight;
+
     if (totalWeight !== 100) {
+        clearTimeout(targetTelemetryTimer);
         currentWeightSpan.textContent = totalWeight;
         weightError.style.display = 'block';
         return;
     } else {
         weightError.style.display = 'none';
+    }
+
+    // Проверка оценок компонентов на диапазон 0..100 и корректность числа
+    let hasGradeError = false;
+    PRESET_SECTIONS.forEach(config => {
+        const section = document.getElementById(config.listId);
+        if (!section) return;
+        section.querySelectorAll('.component-grade').forEach(gradeInput => {
+            const raw = String(gradeInput.value || '').trim();
+            if (raw === '') {
+                gradeInput.style.borderColor = '';
+                return;
+            }
+            const grade = Number(raw);
+            if (!Number.isFinite(grade) || grade < 0 || grade > 100) {
+                gradeInput.style.borderColor = '#dc3545';
+                hasGradeError = true;
+            } else {
+                gradeInput.style.borderColor = '';
+            }
+        });
+    });
+
+    if (hasGradeError) {
+        clearTimeout(targetTelemetryTimer);
+        const resultDiv = document.getElementById('result');
+        if (resultDiv) {
+            resultDiv.className = 'result danger show';
+            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('error_invalid')}</p>`;
+        }
+        return;
     }
 
     // Расчет по секциям
@@ -304,8 +390,8 @@ function calculateAll() {
 
     // Показ результата с оценкой
     showResult(overallTotal);
-    if (typeof window.trackCalculation === 'function') {
-        window.trackCalculation('target');
+    if (isTrackable) {
+        trackTargetCalculation(shouldDebounce);
     }
 }
 
@@ -321,9 +407,11 @@ function calculateSection(sectionId, sectionWeight) {
 
     components.forEach(component => {
         const gradeInput = component.querySelector('.component-grade');
-        const grade = parseFloat(gradeInput.value);
+        const raw = String(gradeInput.value || '').trim();
+        if (raw === '') return;
+        const grade = Number(raw);
 
-        if (!isNaN(grade) && grade >= 0 && grade <= 100) {
+        if (Number.isFinite(grade) && grade >= 0 && grade <= 100) {
             sectionTotal += grade;
             validComponents++;
         }
@@ -372,16 +460,27 @@ function showResult(totalScore) {
 document.addEventListener('input', function (e) {
     if (e.target.classList.contains('component-grade') ||
         e.target.classList.contains('weight-input')) {
-        calculateAll();
+        calculateAll({ track: true, debounce: true });
     }
 });
 
 
-// Инициализация - расчет при загрузке
+// Инициализация - расчет при загрузке (без накрутки телеметрии)
 document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-add-component]').forEach(button => {
+        const sectionId = button.dataset.addComponent;
+        if (PRESET_SECTIONS.some(section => section.listId === sectionId)) {
+            button.addEventListener('click', () => addComponent(sectionId));
+        }
+    });
+    document.querySelectorAll('[data-action="remove-component"]').forEach(button => {
+        button.addEventListener('click', () => removeComponent(button));
+    });
     loadPresetFromUrl();
     initializePresetControls();
-    document.getElementById('calculate-all-btn').addEventListener('click', calculateAll);
+    document.getElementById('calculate-all-btn').addEventListener('click', function () {
+        calculateAll({ track: true, debounce: false });
+    });
     applyTranslations();
-    calculateAll();
+    calculateAll({ track: false });
 });

@@ -3,6 +3,8 @@ node_modules
 .github
 tests
 .env
+.redis
+*.gmbak
 .env.*
 *.log
 backup_kv*.json
@@ -14,3 +16,9 @@ import
 .claude
 README.md
 api/bot/README.md
+docs
+backups
+*.rdb
+*.aof
+appendonlydir
+.deploy*

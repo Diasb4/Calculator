@@ -89,7 +89,9 @@ function updatePageTitle() {
         'totalcalculator.html': 'page_title_total', 'calculatorgpa.html': 'page_title_gpa',
         'cumulativegpa.html': 'page_title_cumulative', 'manytrimcalc.html': 'page_title_cumulative',
         'attendancecalculator.html': 'page_title_attendance', 'feedback.html': 'page_title_feedback',
-        'templated_calculator.html': 'page_title_template', 'scholarshiptracker.html': 'tracker_title'
+        'templated_calculator.html': 'page_title_template', 'scholarshiptracker.html': 'tracker_title',
+        'support': 'support_page_title', 'support.html': 'support_page_title',
+        '': window.location.pathname.startsWith('/support') ? 'support_page_title' : 'main_title'
     };
     document.title = getTranslation(titles[page] || 'main_title');
 }
@@ -119,7 +121,7 @@ if (typeof window !== 'undefined') {
     if ('caches' in window) {
         caches.keys().then(names => {
             names.forEach(name => {
-                if (name !== 'grademaster-v3') {
+                if (name !== 'grademaster-v6') {
                     caches.delete(name);
                 }
             });
@@ -127,7 +129,7 @@ if (typeof window !== 'undefined') {
     }
     if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
         window.addEventListener('load', () => {
-            const swPath = window.location.pathname.includes('/main/') ? '../sw.js' : './sw.js';
+            const swPath = '/sw.js';
             navigator.serviceWorker.register(swPath).then(registration => {
                 registration.update();
             }).catch(err => {
@@ -297,6 +299,13 @@ function initEasterEggEngine() {
         footer.appendChild(egg);
     }
 
+    document.querySelectorAll('[data-action="reveal-secret"]').forEach(egg => {
+        egg.onclick = () => {
+            if (typeof trackEasterEgg === 'function') trackEasterEgg();
+            revealSecret();
+        };
+    });
+
     // Easter egg init flag
     if (!window.__gmDevEngineInit) {
         window.__gmDevEngineInit = true;
@@ -408,12 +417,13 @@ function openShortcutsModal() {
                     <span class="gm-key-pill">Esc</span>
                 </div>
             </div>
-            <button onclick="closeAnyModal()" style="margin-top: 20px; width: 100%; padding: 10px; background: #0f172a; color: white; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; font-weight: 600; cursor: pointer;">
+            <button data-action="close-modal" style="margin-top: 20px; width: 100%; padding: 10px; background: #0f172a; color: white; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; font-weight: 600; cursor: pointer;">
                 Got it
             </button>
         </div>
     `;
     document.body.appendChild(modal);
+    modal.querySelector('[data-action="close-modal"]').addEventListener('click', closeAnyModal);
 }
 
 function openDevHUD() {
@@ -442,16 +452,18 @@ function openDevHUD() {
                 <div>• Client Security: Standalone / Isolated Sandbox</div>
             </div>
             <div style="display: flex; gap: 10px;">
-                <button onclick="fillDevTestData()" style="flex: 1; padding: 10px; background: #0f172a; color: white; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                <button data-action="fill-dev-data" style="flex: 1; padding: 10px; background: #0f172a; color: white; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
                     Auto-fill Test Data
                 </button>
-                <button onclick="closeAnyModal()" style="flex: 1; padding: 10px; background: #2563eb; color: white; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                <button data-action="close-modal" style="flex: 1; padding: 10px; background: #2563eb; color: white; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
                     Close HUD
                 </button>
             </div>
         </div>
     `;
     document.body.appendChild(modal);
+    modal.querySelector('[data-action="fill-dev-data"]').addEventListener('click', fillDevTestData);
+    modal.querySelector('[data-action="close-modal"]').addEventListener('click', closeAnyModal);
 }
 
 function fillDevTestData() {
