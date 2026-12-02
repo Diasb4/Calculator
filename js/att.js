@@ -69,9 +69,21 @@ function calculateAttendance() {
 
     let statusBadgeHTML = '';
     if (hasMissedInput) {
+        const spicePool = [
+            `att_spice_${statusClass}_1`,
+            `att_spice_${statusClass}_2`,
+            `att_spice_${statusClass}_3`
+        ];
+        const isSeriousMode = (() => {
+            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
+            catch { return false; }
+        })();
+        const spiceKey = spicePool[Math.floor(Math.random() * spicePool.length)];
+        const spiceHTML = isSeriousMode ? '' : `<p class="att-spice"><em>${translationHTML(spiceKey)}</em></p>`;
         statusBadgeHTML = `
         <div class="att-status-badge ${statusClass}">
             <span class="att-status-text">${translationHTML(statusText)}</span>
+            ${spiceHTML}
             <div class="att-details-row">
                 <span>${translationHTML('att_current_percent')} <strong>${currentPercent.toFixed(1)}%</strong></span>
                 <span>${translationHTML('att_remaining_safe')} <strong>${remainingSafe >= 0 ? remainingSafe : 0}</strong></span>

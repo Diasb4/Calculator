@@ -64,10 +64,19 @@
             return;
         }
 
+        const isSeriousMode = (() => {
+            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
+            catch { return false; }
+        })();
+        const convTier = res.gpa >= 3.67 ? 'top' : res.gpa >= 3.00 ? 'good' : res.gpa >= 2.33 ? 'mid' : res.gpa >= 1.00 ? 'low' : 'fail';
+        const convSpiceKey = `conv_spice_${convTier}_${Math.floor(Math.random() * 3) + 1}`;
+        const convSpiceHTML = isSeriousMode ? '' : `<p class="conv-spice"><em>${translationHTML(convSpiceKey)}</em></p>`;
+
         resultDiv.className = `result ${res.status} show`;
         resultDiv.innerHTML = `
             <h2>${translationHTML('converter_result_title')}</h2>
             <p class="highlight">${res.letter} · ${res.gpa.toFixed(2)} GPA</p>
+            ${convSpiceHTML}
             <div class="calculation">
                 <p><strong>${translationHTML('converter_letter_label')}:</strong> ${res.letter} (ECTS: ${res.ects})</p>
                 <p><strong>GPA:</strong> ${res.gpa.toFixed(2)} / 4.00</p>

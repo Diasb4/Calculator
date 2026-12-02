@@ -167,3 +167,77 @@ test('target GPA: reverse cumulative GPA formula, reachability, and forecast tab
     assert.match(document.getElementById('result').textContent, /3\.75/);
     assert.deepEqual(tracked, ['target']);
 });
+
+test('dictionaries: all spice and expanded evil mode keys exist in ru, kk, and en', () => {
+    const vm = require('node:vm');
+    const ctx = vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(root, 'js', 'language.js'), 'utf8'), ctx);
+    const t = vm.runInContext('translations', ctx);
+    const requiredKeys = [
+        'evil_fail_3', 'evil_fail_4', 'evil_pass_3', 'evil_pass_4',
+        'evil_scholarship_3', 'evil_scholarship_4', 'evil_high_scholarship_3', 'evil_high_scholarship_4',
+        'evil_already_failed_3', 'evil_empty_3', 'evil_invalid_3', 'evil_high_3',
+        'retake_evil_2', 'retake_evil_3',
+        'target_spice_impossible_2', 'target_spice_impossible_3',
+        'target_spice_hard_2', 'target_spice_hard_3',
+        'att_spice_safe_1', 'att_spice_warning_2', 'att_spice_danger_3',
+        'gpa_spice_high_1', 'gpa_spice_good_2', 'gpa_spice_pass_3', 'gpa_spice_low_1',
+        'conv_spice_top_1', 'conv_spice_good_2', 'conv_spice_mid_3', 'conv_spice_low_1', 'conv_spice_fail_3',
+        'serious_fail_1', 'serious_fail_2', 'serious_high_1', 'serious_high_2',
+        'standard_pass_3', 'standard_fail_3', 'standard_scholarship_3', 'standard_high_scholarship_3', 'standard_high_3'
+    ];
+    for (const loc of ['ru', 'kk', 'en']) {
+        for (const key of requiredKeys) {
+            assert.ok(typeof t[loc][key] === 'string' && t[loc][key].trim().length > 0, `Missing ${loc}.${key}`);
+        }
+    }
+    // Check bot cgpa and templates include witty verdicts
+    assert.ok(strip(bot.calculateCumulativeGPAReport('3.8 20, 3.9 20')).length > 80);
+    assert.ok(strip(bot.calculateTemplateReport('40:95, 20:90, 40:92')).includes('92.80%'));
+});
+
+test('serious mode suppresses sarcastic spice comments across calculators', () => {
+    const vm = require('node:vm');
+    const { parseHTML } = require('linkedom');
+    const langCode = fs.readFileSync(path.join(root, 'js', 'language.js'), 'utf8');
+    const locCode = fs.readFileSync(path.join(root, 'js', 'localization.js'), 'utf8');
+
+    const loadInSeriousMode = (htmlRel, jsRel) => {
+        const { window, document } = parseHTML(fs.readFileSync(path.join(root, htmlRel), 'utf8'));
+        const store = { gm_mode: 'serious' };
+        window.localStorage = {
+            getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+            setItem(k, v) { store[k] = String(v); }
+        };
+        const ctx = vm.createContext(Object.assign(window, { console, document, window, localStorage: window.localStorage, location: { pathname: '/' + htmlRel }, Math, Number, String, JSON }));
+        vm.runInContext(langCode, ctx);
+        vm.runInContext(locCode, ctx);
+        vm.runInContext(fs.readFileSync(path.join(root, jsRel), 'utf8'), ctx);
+        return { window, document };
+    };
+
+    // TargetGPA in serious mode
+    const tDom = loadInSeriousMode('main/TargetGPA.html', 'js/target.js');
+    tDom.document.getElementById('currentGpa').value = '2.75';
+    tDom.document.getElementById('currentCredits').value = '90';
+    tDom.document.getElementById('futureCredits').value = '30';
+    tDom.document.getElementById('targetGpa').value = '3.00';
+    tDom.document.getElementById('calculate-target').click();
+    assert.equal(tDom.document.querySelector('.target-spice'), null);
+
+    // GradeConverter in serious mode
+    const cDom = loadInSeriousMode('main/GradeConverter.html', 'js/converter.js');
+    cDom.document.getElementById('gradeInput').value = '92';
+    cDom.document.getElementById('convert-grade').click();
+    assert.equal(cDom.document.querySelector('.conv-spice'), null);
+
+    // CalculatorGPA in serious mode
+    const gDom = loadInSeriousMode('main/CalculatorGPA.html', 'js/gpa.js');
+    gDom.document.getElementById('subjects-count').value = '1';
+    gDom.document.getElementById('generate-subjects').click();
+    const row = gDom.document.querySelector('.subject-input');
+    row.querySelector('.subject-credits').value = '5';
+    row.querySelector('.subject-grade').value = '95';
+    gDom.document.getElementById('calculate-gpa').click();
+    assert.equal(gDom.document.querySelector('.gpa-spice'), null);
+});

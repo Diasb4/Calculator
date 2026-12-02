@@ -1,7 +1,18 @@
-let mode = "standard";
+let mode = (() => {
+    try {
+        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('gm_mode') : null;
+        return ['serious', 'standard', 'evil'].includes(saved) ? saved : 'standard';
+    } catch {
+        return 'standard';
+    }
+})();
 
 function changeMode(newMode) {
+    if (!['serious', 'standard', 'evil'].includes(newMode)) return;
     mode = newMode;
+    try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('gm_mode', newMode);
+    } catch {}
     updateModeDisplay();
     closeModeDropdown();
 
@@ -253,12 +264,17 @@ function getRandomTranslation(keys) {
     return getTranslation(randomKey);
 }
 
-// Функция для выбора случайного элемента из массива
-function pick(arr) {
-    if (Array.isArray(arr)) {
-        return arr[Math.floor(Math.random() * arr.length)];
-    }
-    return arr;
+// Функция для выбора случайного элемента без повтора подряд
+const lastPickIndex = new Map();
+function pick(arr, category = null) {
+    if (!Array.isArray(arr) || arr.length === 0) return arr;
+    if (arr.length === 1) return arr[0];
+    const key = category || arr.join('|');
+    const prev = lastPickIndex.get(key);
+    let idx = Math.floor(Math.random() * arr.length);
+    if (idx === prev) idx = (idx + 1) % arr.length;
+    lastPickIndex.set(key, idx);
+    return arr[idx];
 }
 
 function parseStrictNumber(raw) {
@@ -286,33 +302,33 @@ function calculate() {
             empty: [translationHTML('empty_msg_1'), translationHTML('empty_msg_2')],
             invalid: [translationHTML('invalid_msg_1'), translationHTML('invalid_msg_2')],
             pass: [translationHTML('pass_msg_1'), translationHTML('pass_msg_2')],
-            fail: [translationHTML('standard_fail_1'), translationHTML('standard_fail_2')],
+            fail: [translationHTML('serious_fail_1'), translationHTML('serious_fail_2')],
             scholarship: [translationHTML('standard_scholarship_1'), translationHTML('standard_scholarship_2')],
             highScholarship: [translationHTML('standard_high_scholarship_1'), translationHTML('standard_high_scholarship_2')],
-            high: [translationHTML('standard_high_1'), translationHTML('standard_high_2')],
+            high: [translationHTML('serious_high_1'), translationHTML('serious_high_2')],
             alreadyFailed: [translationHTML('already_failed_1'), translationHTML('already_failed_2')],
             prediction: [translationHTML('prediction_msg_1'), translationHTML('prediction_msg_2')]
         },
         standard: {
             empty: [translationHTML('standard_empty_1'), translationHTML('standard_empty_2')],
             invalid: [translationHTML('standard_invalid_1'), translationHTML('standard_invalid_2')],
-            pass: [translationHTML('standard_pass_1'), translationHTML('standard_pass_2')],
-            fail: [translationHTML('standard_fail_1'), translationHTML('standard_fail_2')],
-            scholarship: [translationHTML('standard_scholarship_1'), translationHTML('standard_scholarship_2')],
-            highScholarship: [translationHTML('standard_high_scholarship_1'), translationHTML('standard_high_scholarship_2')],
-            high: [translationHTML('standard_high_1'), translationHTML('standard_high_2')],
+            pass: [translationHTML('standard_pass_1'), translationHTML('standard_pass_2'), translationHTML('standard_pass_3')],
+            fail: [translationHTML('standard_fail_1'), translationHTML('standard_fail_2'), translationHTML('standard_fail_3')],
+            scholarship: [translationHTML('standard_scholarship_1'), translationHTML('standard_scholarship_2'), translationHTML('standard_scholarship_3')],
+            highScholarship: [translationHTML('standard_high_scholarship_1'), translationHTML('standard_high_scholarship_2'), translationHTML('standard_high_scholarship_3')],
+            high: [translationHTML('standard_high_1'), translationHTML('standard_high_2'), translationHTML('standard_high_3')],
             alreadyFailed: [translationHTML('already_failed_1'), translationHTML('already_failed_2')],
             prediction: [translationHTML('prediction_msg_1'), translationHTML('prediction_msg_2')]
         },
         evil: {
-            empty: [translationHTML('evil_empty_1'), translationHTML('evil_empty_2')],
-            invalid: [translationHTML('evil_invalid_1'), translationHTML('evil_invalid_2')],
-            pass: [translationHTML('evil_pass_1'), translationHTML('evil_pass_2')],
-            fail: [translationHTML('evil_fail_1'), translationHTML('evil_fail_2')],
-            scholarship: [translationHTML('evil_scholarship_1'), translationHTML('evil_scholarship_2')],
-            highScholarship: [translationHTML('evil_high_scholarship_1'), translationHTML('evil_high_scholarship_2')],
-            high: [translationHTML('evil_high_1'), translationHTML('evil_high_2')],
-            alreadyFailed: [translationHTML('evil_already_failed_1'), translationHTML('evil_already_failed_2')],
+            empty: [translationHTML('evil_empty_1'), translationHTML('evil_empty_2'), translationHTML('evil_empty_3')],
+            invalid: [translationHTML('evil_invalid_1'), translationHTML('evil_invalid_2'), translationHTML('evil_invalid_3')],
+            pass: [translationHTML('evil_pass_1'), translationHTML('evil_pass_2'), translationHTML('evil_pass_3'), translationHTML('evil_pass_4')],
+            fail: [translationHTML('evil_fail_1'), translationHTML('evil_fail_2'), translationHTML('evil_fail_3'), translationHTML('evil_fail_4')],
+            scholarship: [translationHTML('evil_scholarship_1'), translationHTML('evil_scholarship_2'), translationHTML('evil_scholarship_3'), translationHTML('evil_scholarship_4')],
+            highScholarship: [translationHTML('evil_high_scholarship_1'), translationHTML('evil_high_scholarship_2'), translationHTML('evil_high_scholarship_3'), translationHTML('evil_high_scholarship_4')],
+            high: [translationHTML('evil_high_1'), translationHTML('evil_high_2'), translationHTML('evil_high_3')],
+            alreadyFailed: [translationHTML('evil_already_failed_1'), translationHTML('evil_already_failed_2'), translationHTML('evil_already_failed_3')],
             prediction: [translationHTML('prediction_msg_1'), translationHTML('prediction_msg_2')]
         }
     };
@@ -549,7 +565,11 @@ function calculate() {
         status = 'warning';
         message = `<h2>${translationHTML('retake_title')}</h2>`;
         if (mode === 'evil') {
-            comment = translationHTML('retake_evil');
+            comment = pick([
+                translationHTML('retake_evil'),
+                translationHTML('retake_evil_2'),
+                translationHTML('retake_evil_3')
+            ], 'retake_evil');
         } else if (mode === 'serious') {
             comment = translationHTML('retake_serious');
         } else {

@@ -159,12 +159,20 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
     }
 
     const overallGPA = totalWeightedGPA / totalCredits;
+    const isSeriousMode = (() => {
+        try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
+        catch { return false; }
+    })();
+    const gpaTier = overallGPA >= 3.67 ? 'high' : overallGPA >= 3.00 ? 'good' : overallGPA >= 2.00 ? 'pass' : 'low';
+    const gpaSpiceKey = `gpa_spice_${gpaTier}_${Math.floor(Math.random() * 3) + 1}`;
+    const gpaSpiceHTML = isSeriousMode ? '' : `<p class="gpa-spice"><em>${translationHTML(gpaSpiceKey)}</em></p>`;
 
     // Добавляем общий GPA к результатам
     resultsHTML += `
                 <div class="total-gpa">
                     <h3>${translationHTML('gpa_overall')}</h3>
                     <div class="gpa-value">${overallGPA.toFixed(2)}</div>
+                    ${gpaSpiceHTML}
                     <p>${translationHTML('sigma_gpa_credits')} = ${totalWeightedGPA.toFixed(2)}</p>
                     <p>${translationHTML('sigma_credits')} = ${totalCredits}</p>
                     <p>${totalWeightedGPA.toFixed(2)} / ${totalCredits} = ${overallGPA.toFixed(2)}</p>

@@ -117,10 +117,18 @@ document.getElementById('calculate-cumulative').addEventListener('click', functi
     const cumulativeGPA = totalWeighted / totalCredits;
 
     // Итоговый блок с data-translate для всех текстовых элементов
+    const isSeriousMode = (() => {
+        try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
+        catch { return false; }
+    })();
+    const cumTier = cumulativeGPA >= 3.67 ? 'high' : cumulativeGPA >= 3.00 ? 'good' : cumulativeGPA >= 2.00 ? 'pass' : 'low';
+    const cumSpiceKey = `gpa_spice_${cumTier}_${Math.floor(Math.random() * 3) + 1}`;
+    const cumSpiceHTML = isSeriousMode ? '' : `<p class="gpa-spice"><em data-translate="${cumSpiceKey}">${translationHTML(cumSpiceKey)}</em></p>`;
     resultsHTML += `
         <div class="total-gpa">
             <h3 data-translate="cumulative_total">Общий GPA (средневзвешенный):</h3>
             <div class="gpa-value">${cumulativeGPA.toFixed(2)}</div>
+            ${cumSpiceHTML}
             <p><span data-translate="sigma_gpa_credits">Σ(GPA × кредиты)</span> = ${totalWeighted.toFixed(2)}</p>
             <p><span data-translate="sigma_credits">Σ(кредиты)</span> = ${totalCredits}</p>
             <p>${totalWeighted.toFixed(2)} / ${totalCredits} = ${cumulativeGPA.toFixed(2)}</p>

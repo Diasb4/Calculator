@@ -4,6 +4,15 @@
     'use strict';
 
     const FORECAST_LEVELS = [2.00, 2.33, 2.67, 3.00, 3.33, 3.67, 4.00];
+    const lastSpiceIdx = new Map();
+    function pickSpiceKey(baseKey) {
+        const keys = [baseKey, `${baseKey}_2`, `${baseKey}_3`];
+        const prev = lastSpiceIdx.get(baseKey);
+        let idx = Math.floor(Math.random() * keys.length);
+        if (idx === prev) idx = (idx + 1) % keys.length;
+        lastSpiceIdx.set(baseKey, idx);
+        return keys[idx];
+    }
     const GPA_STEPS = [
         { g: 4.00, l: 'A' },
         { g: 3.67, l: 'A−' },
@@ -156,7 +165,13 @@
                 })}</p>
             `;
         }
-        summaryHTML += `<p class="target-spice"><em>${translationHTML(spiceKey)}</em></p>`;
+        const isSeriousMode = (() => {
+            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
+            catch { return false; }
+        })();
+        if (!isSeriousMode) {
+            summaryHTML += `<p class="target-spice"><em>${translationHTML(pickSpiceKey(spiceKey))}</em></p>`;
+        }
 
         const forecastRows = data.forecast.map((row) => {
             const rowClass = row.isTargetRow ? ' class="target-row-highlight"' : '';
