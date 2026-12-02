@@ -4,13 +4,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=5.0">
-    <meta name="theme-color" content="#090d16">
+    <meta name="theme-color" content="#f8f8f6">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="icons/icon-192.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style/style.css">
     <link rel="stylesheet" href="style/navbarResponsive.css">
     <!-- Google tag (gtag.js) -->
@@ -18,155 +17,101 @@
 <script src="js/ga-init.js"></script>
 </head>
 
-<body>
+<body class="home-page">
+    <a class="skip-link" href="#tools" data-translate="home_skip">К калькуляторам</a>
     <nav class="navbar">
+        <a class="nav-brand" href="index.html">GradeMaster</a>
         <div class="nav-buttons">
             <select id="language-toggle" class="nav-button" aria-label="Язык">
                 <option value="ru" lang="ru">Русский</option>
                 <option value="kk" lang="kk">Қазақша</option>
                 <option value="en" lang="en">English</option>
             </select>
-            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">🌙 Theme</button>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
+            <a href="main/Feedback.html" class="nav-button nav-feedback" data-translate="nav_feedback">Обратная связь</a>
         </div>
-        <a href="main/Feedback.html" class="nav-button" data-translate="nav_feedback">💬 Обратная связь</a>
     </nav>
 
-    <div class="container">
-        <a href="https://t.me/aitugrademaster_bot" target="_blank" rel="noopener noreferrer" class="bot-banner" aria-label="Telegram Bot @aitugrademaster_bot">
-            <span class="bot-banner-status">
-                <span class="status-pulse-dot" aria-hidden="true"></span>
-                <span class="status-text">Online</span>
-            </span>
-            <span class="bot-banner-divider" aria-hidden="true"></span>
-            <span class="bot-banner-text">Telegram Bot: <strong>@aitugrademaster_bot</strong></span>
-            <span class="bot-banner-arrow" aria-hidden="true">→</span>
-        </a>
-        <h1 data-translate="main_title">GradeMaster</h1>
-        <p class="subtitle" data-translate="main_description">Выберите тип калькулятора</p>
-        <a href="main/Support.html" class="support-strip" aria-label="Поддержать GradeMaster">
-            <span class="support-strip-icon" aria-hidden="true">☕</span>
-            <span class="support-strip-text" data-translate="support_banner_text">GradeMaster бесплатен для всех — поддержать проект</span>
-            <span class="support-strip-arrow" aria-hidden="true">→</span>
-        </a>
+    <main class="container home-layout" id="tools">
+        <header class="home-intro">
+            <a href="https://t.me/aitugrademaster_bot" target="_blank" rel="noopener noreferrer" class="bot-banner">
+                <span class="bot-banner-handle"><strong>@aitugrademaster_bot</strong> <span aria-hidden="true">↗</span></span>
+                <span class="bot-banner-description" data-translate="home_bot_description">Оценки и напоминания о дедлайнах Moodle и квизах AITU Learn в Telegram</span>
+            </a>
+            <h1 data-translate="home_heading">Оценки и GPA в AITU</h1>
+            <p class="subtitle" data-translate="main_description">Рассчитайте итоговую оценку, спланируйте GPA и проверьте запас пропусков</p>
+            <a href="main/Support.html" class="support-strip">
+                <span data-translate="support_banner_text">Поддержать GradeMaster</span><span aria-hidden="true">→</span>
+            </a>
+        </header>
 
         <div class="calculator-options">
-            <div class="option-card featured">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-blue" aria-hidden="true">📊</div>
-                    <span class="card-badge">★ Top Choice</span>
+            <article class="option-card grade-feature">
+                <div class="tool-description">
+                    <h2 data-translate="option_total_title">Итоговая оценка</h2>
+                    <p data-translate="option_total_desc">Рассчитайте оценку за предмет или узнайте, сколько баллов нужно на экзамене</p>
+                    <a class="tool-action" href="main/TotalCalculator.html" data-navigation="Итоговая оценка">
+                        <span data-translate="home_open_grade">Рассчитать оценку</span><span aria-hidden="true">→</span>
+                    </a>
                 </div>
-                <h3 data-translate="option_total_title">Калькулятор Итоговой Оценки</h3>
-                <p data-translate="option_total_desc">Калькулятор помогающий понять как сильно надо готовиться</p>
-                <ul class="features">
-                    <li data-translate="feature_transparency">• Максимальная прозрачность</li>
-                    <li data-translate="feature_manual">• Ручной ввод всех параметров</li>
-                    <li data-translate="feature_all_subjects">• Подходит для любых предметов</li>
-                </ul>
-                <button data-page="main/TotalCalculator.html" data-navigation="Итоговая оценка">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
+                <figure class="grade-preview">
+                    <figcaption data-translate="home_example">Пример расчёта</figcaption>
+                    <div class="preview-grade">84 <span>/ 100</span></div>
+                    <dl class="preview-breakdown">
+                        <div><dt>RegMid</dt><dd>80 <span>× 30%</span></dd></div>
+                        <div><dt>RegEnd</dt><dd>88 <span>× 30%</span></dd></div>
+                        <div><dt data-translate="home_exam">Экзамен</dt><dd>84 <span>× 40%</span></dd></div>
+                    </dl>
+                </figure>
+            </article>
 
-            <div class="option-card featured">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-emerald" aria-hidden="true">🎓</div>
-                    <span class="card-badge">★ New</span>
-                </div>
-                <h3 data-translate="option_tracker_title">Трекер предметов и стипендии</h3>
+            <a class="option-card tool-link" href="main/ScholarshipTracker.html" data-navigation="Трекер предметов">
+                <h2 data-translate="option_tracker_title">Трекер предметов и стипендии</h2>
                 <p data-translate="option_tracker_desc">Контроль РегМида и РегЭнда по всем предметам и моментальный расчёт шансов на стипендию</p>
-                <ul class="features">
-                    <li data-translate="feature_tracker_multi">• Мультипредметный трекинг</li>
-                    <li data-translate="feature_tracker_odds">• Мгновенный шанс на стипендию</li>
-                    <li data-translate="feature_tracker_autosave">• Автосохранение предметов</li>
-                </ul>
-                <button data-page="main/ScholarshipTracker.html" data-navigation="Трекер предметов">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
 
-            <div class="option-card">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-emerald" aria-hidden="true">🎯</div>
-                    <span class="card-badge-subtle">GPA</span>
-                </div>
-                <h3 data-translate="option_gpa_title">Калькулятор Итогового GPA</h3>
+            <a class="option-card tool-link" href="main/CalculatorGPA.html" data-navigation="Итоговый GPA">
+                <h2 data-translate="option_gpa_title">Калькулятор Итогового GPA</h2>
                 <p data-translate="option_gpa_desc">Калькулятор помогающий понять сколько вы получили</p>
-                <ul class="features">
-                    <li data-translate="feature_transparency">• Максимальная прозрачность</li>
-                    <li data-translate="feature_manual">• Ручной ввод всех параметров</li>
-                    <li data-translate="feature_all_subjects">• Подходит для любых предметов</li>
-                </ul>
-                <button data-page="main/CalculatorGPA.html" data-navigation="Итоговый GPA">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
 
-            <div class="option-card">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-amber" aria-hidden="true">📚</div>
-                    <span class="card-badge-subtle">Presets</span>
-                </div>
-                <h3 data-translate="option_templates_title">Предметные шаблоны</h3>
+            <a class="option-card tool-link" href="main/templated_calculator.html" data-navigation="Предметные шаблоны">
+                <h2 data-translate="option_templates_title">Предметные шаблоны</h2>
                 <p data-translate="option_templates_desc">Готовые настройки для популярных направлений</p>
-                <ul class="features">
-                    <li data-translate="feature_fast_start">• Быстрый старт</li>
-                    <li data-translate="feature_popular_subjects">• Популярные предметы</li>
-                    <li data-translate="feature_preset_weights">• Предустановленные веса</li>
-                </ul>
-                <button
-                    data-page="main/templated_calculator.html" data-navigation="Предметные шаблоны">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
-            <div class="option-card">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-purple" aria-hidden="true">📈</div>
-                    <span class="card-badge-subtle">Multi-term</span>
-                </div>
-                <h3 data-translate="option_cumulative_title">Средний GPA за триместры</h3>
-                <p data-translate="option_cumulative_desc">Рассчитайте общий GPA с учётом кредитов за несколько
-                    триместров</p>
-                <ul class="features">
-                    <li data-translate="feature_cumulative1">• Учёт разного количества кредитов</li>
-                    <li data-translate="feature_cumulative2">• Поддержка до 20 триместров</li>
-                    <li data-translate="feature_cumulative3">• Точность до двух знаков</li>
-                </ul>
-                <button
-                    data-page="main/CumulativeGPA.html" data-navigation="Средний GPA за триместры">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
-            <div class="option-card">
-                <div class="card-header-meta">
-                    <div class="card-icon-chip card-icon-sky" aria-hidden="true">⏱️</div>
-                    <span class="card-badge-subtle">Attendance</span>
-                </div>
-                <h3 data-translate="option_attendance_title">Калькулятор посещаемости</h3>
-                <p data-translate="option_attendance_desc">Удобный калькулятор для подсчета своей посещаемости((и того
-                    сколько раз можно остаться дома :) )</p>
-                <ul class="features">
-                    <li data-translate="feature_fast_start">• Быстрый старт</li>
-                    <li data-translate="feature_readable_interface">• Читаемый интерфейс</li>
-                    <li data-translate="feature_clear_method">• Понятный метод подсчета</li>
-                </ul>
-                <button
-                    data-page="main/AttendanceCalculator.html" data-navigation="Посещаемость">
-                    <p data-translate="go_button">Перейти</p>
-                    <span class="btn-arrow" aria-hidden="true">→</span>
-                </button>
-            </div>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="option-card tool-link" href="main/CumulativeGPA.html" data-navigation="Средний GPA за триместры">
+                <h2 data-translate="option_cumulative_title">Средний GPA за триместры</h2>
+                <p data-translate="option_cumulative_desc">Рассчитайте общий GPA с учётом кредитов за несколько триместров</p>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="option-card tool-link" href="main/AttendanceCalculator.html" data-navigation="Посещаемость">
+                <h2 data-translate="option_attendance_title">Калькулятор посещаемости</h2>
+                <p data-translate="option_attendance_desc">Удобный калькулятор для подсчета своей посещаемости((и того сколько раз можно остаться дома :) )</p>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="option-card tool-link" href="main/GradeConverter.html" data-navigation="Конвертер оценок">
+                <h2 data-translate="option_converter_title">Конвертер оценок и GPA</h2>
+                <p data-translate="option_converter_desc">Мгновенный перевод процентов (0–100%) в букву, ECTS и шкалу 4.00 GPA — и обратно</p>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="option-card tool-link" href="main/TargetGPA.html" data-navigation="Целевой GPA">
+                <h2 data-translate="option_target_title">Калькулятор Целевого GPA</h2>
+                <p data-translate="option_target_desc">Обратный расчёт кумулятивного GPA: какой средний GPA нужен за оставшиеся кредиты</p>
+                <span class="tool-arrow" aria-hidden="true">→</span>
+            </a>
         </div>
-    </div>
+    </main>
 
     <footer>
-        <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
+        <span data-translate="footer_copyright">&copy; 2024–2035 Not_404. If you encounter a bug, contact me via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
-        <div class="easter-egg" data-action="reveal-secret" title="ssshhh..."></div>
     </footer>
 
     <!-- Встроенный скрипт для отслеживания событий -->
@@ -174,7 +119,6 @@
 
     <script src="js/language.js"></script>
     <script src="js/localization.js"></script>
-    <script src="js/main.js"></script>
     <script src="js/analytics.js"></script>
     <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
 </body>

@@ -325,9 +325,7 @@ function getMainKeyboard(chatId) {
     const isUserAdmin = isAdmin(chatId);
     const keyboard = [
         [{ text: 'Итоговая оценка' }, { text: 'Калькулятор GPA' }],
-        [{ text: 'Кумулятивный GPA' }, { text: 'Посещаемость' }],
-        [{ text: 'Конвертер GPA' }, { text: 'Отзыв / Поддержка' }],
-        [{ text: 'Инструкция' }, { text: 'Открыть сайт', web_app: { url: WEBAPP_URL } }]
+        [{ text: '🧮 Калькуляторы ▾' }, { text: '⚙️ Прочее ▾' }]
     ];
 
     if (isUserAdmin) {
@@ -482,29 +480,17 @@ function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = 
                 `❌ <b>Летник!</b> Итоговый балл ниже 50.00. Жизнь сурова, а летник ещё суровее.`
             ]);
         } else if (total >= 90) {
-            verdict = pickEvil('high_scholarship', [
-                `🏆 <b>Повышенная стипендия гарантирована!</b> Серьёзно? Ты точно не списывал?`,
-                `🏆 <b>Повышенная стипендия гарантирована!</b> Потрясающий результат, не ожидал такого от тебя!`,
-                `🏆 <b>Повышенная стипендия гарантирована!</b> Впечатлил. Главное — удержи планку.`
-            ]);
+            verdict = '🏆 <b>Повышенная стипендия:</b> по этому предмету порог 90 баллов достигнут. Для стипендии учитываются оценки по всем предметам.';
         } else if (total >= 70) {
-            verdict = pickEvil('scholarship', [
-                `✅ <b>Обычная стипендия ваша!</b> Не спусти её на кофе в первый же день.`,
-                `✅ <b>Обычная стипендия ваша!</b> Поздравляю, стипендия твоя! Не растрать всё сразу.`,
-                `✅ <b>Обычная стипендия ваша!</b> В этот раз пронесло, стипендия в кармане.`
-            ]);
+            verdict = '✅ <b>Обычная стипендия:</b> по этому предмету порог 70 баллов достигнут. Для стипендии учитываются оценки по всем предметам.';
         } else {
-            verdict = pickEvil('pass', [
-                `⚠️ <b>Курс успешно сдан</b> (без стипендии, итоговый балл ${total.toFixed(2)}). Выжил — и на том спасибо.`,
-                `⚠️ <b>Курс успешно сдан</b> (без стипендии, итоговый балл ${total.toFixed(2)}). Едва, но выжил. Поздравляю с минимальным результатом.`,
-                `⚠️ <b>Курс успешно сдан</b> (без стипендии, итоговый балл ${total.toFixed(2)}). Ну, ты сдал. Почти чудо.`
-            ]);
+            verdict = '⚠️ <b>Курс успешно сдан.</b> Итоговая оценка по предмету ниже порога 70 баллов для стипендии.';
         }
 
         let gauharNote = '';
         if (isGauharUser) {
             if (finalVal >= 50 && total >= 70) {
-                gauharNote = `\n\n🌟 <i>Ого, стипендия на горизонте! Главное теперь — не забудь карту, на которую её перечислят 💳</i>`;
+                gauharNote = `\n\n🌟 <i>Гаухар, этот предмет закрыт! Как дела с остальными?</i>`;
             } else if (finalVal < 50) {
                 gauharNote = `\n\n⚠️ <i>Гаухар, главное подготовиться к пересдаче (FX) и закрыть экзамен на 50+ баллов! 🧠</i>`;
             } else {
@@ -544,7 +530,7 @@ function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = 
     } else if (minRegular <= 50) {
         report += pickEvil('easy_reg', [
             `🟡 <b>Обычная стипендия (70+):</b> Достаточно набрать <b>50</b> на экзамене. В этот раз тебе повезло.\n`,
-            `🟡 <b>Обычная стипендия (70+):</b> Достаточно сдать на порог (<b>50</b> баллов). Стипендия практически в кармане.\n`
+            `🟡 <b>Обычная стипендия (70+):</b> Для этого предмета достаточно <b>50</b> баллов на экзамене.\n`
         ]);
     } else {
         report += `🟡 <b>Обычная стипендия (70+):</b> минимум <b>${minRegular}</b> баллов\n`;
@@ -564,13 +550,13 @@ function calculateGradeReport(regmid, regend, finalGrade = null, isGauharUser = 
     let gauharNote = '';
     if (isGauharUser) {
         if (minRegular <= 70) {
-            gauharNote = `\n\n🌟 <i>Ого, стипендия на горизонте! Главное теперь — не забудь карту, на которую её перечислят 💳</i>`;
+            gauharNote = `\n\n🌟 <i>Гаухар, цель по этому предмету в пределах досягаемости. Удачи на экзамене!</i>`;
         } else {
             gauharNote = `\n\n⚠️ <i>Гаухар, главное на экзамен не забудь прийти! Паспорт, ручку и голову возьми с собой обязательно 🧠</i>`;
         }
     }
 
-    report += gauharNote;
+    report += '\n<i>Это прогноз по одному предмету. Для стипендии учитываются оценки по всем предметам.</i>' + gauharNote;
     return report;
 }
 
@@ -691,16 +677,12 @@ function calculateGPAReport(inputStr, isGauharUser = false) {
     let verdict = '';
     if (finalGPA >= 3.67) {
         verdict = pickEvil('gpa_high', [
-            '🏆 <b>Отличный результат на повышенную стипендию. Ты точно не списывал?</b>',
+            '🏆 <b>Отличный GPA за триместр!</b>',
             '🏆 <b>Потрясающий результат! Не ожидал такого от тебя.</b>',
-            '🏆 <b>Впечатлил! Повышенная стипендия на горизонте.</b>'
+            '🏆 <b>Впечатлил! Главное — удержи планку.</b>'
         ]);
     } else if (finalGPA >= 3.00) {
-        verdict = pickEvil('gpa_good', [
-            '✅ <b>Стипендия твоя. Не спусти её на кофе в первый же день.</b>',
-            '✅ <b>Отличный GPA! Стипендия в кармане, не растрать всё сразу.</b>',
-            '✅ <b>Поздравляю, стипендия твоя! Главное — удержать планку.</b>'
-        ]);
+        verdict = '✅ <b>Хороший GPA за триместр.</b> Для стипендии важна оценка по каждому предмету.';
     } else if (finalGPA >= 2.00) {
         verdict = pickEvil('gpa_pass', [
             '👍 <b>Курс закрыт. Выжил — и ладно.</b>',
@@ -929,26 +911,30 @@ function calculateTrackerReport(inputStr, isGauharUser = false) {
             bottleneck = { name, isAdmitted, blockedReason, need70, prob70 };
         }
 
-        evaluated.push({ name, regmid, regend, regterm, final, isAdmitted, blockedReason, need70, need90, total, prob70 });
+        evaluated.push({ name, regmid, regend, regterm, final, isAdmitted, blockedReason, need70, need90, total, prob70, prob90 });
     }
 
     const p70Pct = Math.round(joint70 * 100);
-    const p90Pct = Math.round(joint90 * 100);
+    function formatOdds(joint, key) {
+        const rounded = Math.round(joint * 100);
+        return rounded === 0 && evaluated.every(course => course[key] > 0) ? '&lt;1%' : `${rounded}%`;
+    }
 
     let verdict = '';
-    if (p70Pct === 0) {
-        verdict = '❌ <b>Стипендия потеряна</b> (один из предметов не дотягивает до 70 баллов или заблокирован)';
+    if (minProb === 0) {
+        verdict = '❌ <b>Порог 70 баллов недостижим хотя бы по одному из введённых предметов.</b>';
     } else if (p70Pct < 45) {
         verdict = '⚠️ <b>Стипендия в зоне высокого риска!</b> Срочно бросайте все силы на подготовку к файналам.';
     } else if (p70Pct < 80) {
         verdict = '✨ <b>Хорошие шансы на стипендию!</b> Держите планку на экзаменах.';
     } else {
-        verdict = '💎 <b>Превосходный результат!</b> Стипендия практически гарантирована!';
+        verdict = '💎 <b>Высокий шанс набрать 70 баллов по всем введённым предметам.</b>';
     }
 
     let report = `📊 <b>Мультипредметный трекер стипендии:</b>\n\n` +
-        `🎯 <b>Шанс на обычную стипендию (70+):</b> <b>${p70Pct}%</b>\n` +
-        `🏆 <b>Шанс на повышенную (90+):</b> <b>${p90Pct}%</b>\n\n` +
+        `Предметов в расчёте: <b>${subjects.length}</b>. Модель оценивает шанс по требуемому баллу на каждом предстоящем экзамене и перемножает шансы, считая экзамены независимыми.\n\n` +
+        `🎯 <b>Шанс на обычную стипендию (70+):</b> <b>${formatOdds(joint70, 'prob70')}</b>\n` +
+        `🏆 <b>Шанс на повышенную (90+):</b> <b>${formatOdds(joint90, 'prob90')}</b>\n\n` +
         `${verdict}\n\n`;
 
     if (bottleneck && minProb < 0.95) {
@@ -1343,6 +1329,10 @@ function getFoolproofHelpText(isGauharUser = false) {
         `• <code>/cgpa 3.5 15, 3.8 20</code> (GPA Кредиты)\n\n` +
         `📋 <b>Посещаемость (лимит 30%):</b>\n` +
         `• <code>/att 3</code> (пар в неделю) или <code>/att 3 2</code> (2 уже пропущено)\n\n` +
+        `🎓 <b>Трекер стипендии:</b>\n` +
+        `• <code>/tracker</code> — мультипредметный расчёт шансов на стипендию\n\n` +
+        `📚 <b>Предметные шаблоны (свои веса):</b>\n` +
+        `• <code>/templates 30:85, 30:90, 40:80</code> (Вес:Балл, сумма весов 100%)\n\n` +
         `🔄 <b>Конвертер оценок:</b>\n` +
         `• <code>/convert 87</code> — перевод процента в букву и GPA\n\n` +
         `🍪 <b>Дедлайны и квизы:</b>\n` +
@@ -1400,15 +1390,24 @@ async function handleAdminPanel(chatId, messageId = null) {
         return sendMessage(chatId, '❌ <b>Доступ запрещён.</b> Эта команда доступна только создателю бота.');
     }
 
+    const isPolling = process.env.BOT_POLLING === 'true';
     const hasBotToken = Boolean(getBotToken());
-    const primaryAdmin = getPrimaryAdminId();
-    const hasAdminId = Boolean(primaryAdmin);
-    const hasSecret = Boolean(process.env.TELEGRAM_SECRET_TOKEN);
+    const hasCron = process.env.ENABLE_BACKGROUND_CRON === 'true';
+    const kvBackend = statsEngine.getKvBackend();
+    const kvReady = statsEngine.isKvReady();
+    const kvLabel = kvBackend === 'redis'
+        ? (kvReady ? '🟢 Redis (connected)' : '🟡 Redis (connecting)')
+        : (kvBackend === 'upstash' ? '🟢 Upstash REST' : '🟡 In-Memory');
+    const hasEncKey = Buffer.from(process.env.SESSION_ENC_KEY || '', 'base64').length === 32;
+    const hasIngest = Boolean((process.env.ANALYTICS_INGEST_TOKEN || '').trim());
+    const hasTipJarBot = process.env.TIP_JAR_BOT_ENABLED === 'true';
+    const uptimeMin = Math.floor(process.uptime() / 60);
+    const uptimeStr = uptimeMin >= 60 ? `${Math.floor(uptimeMin / 60)}ч ${uptimeMin % 60}м` : `${uptimeMin}м`;
+
     const storedSession = await aitu.getStoredSession(chatId);
     const hasAitu = Boolean(storedSession);
-    const sessionPreview = hasAitu
-        ? (storedSession.length > 20 ? `${storedSession.substring(0, 8)}...${storedSession.slice(-6)}` : 'Активна')
-        : 'Не настроена';
+    const storedLms = await lms.getUserLmsSession(chatId);
+    const hasLms = Boolean(storedLms);
 
     let quizUsersCount = 0;
     try {
@@ -1422,12 +1421,6 @@ async function handleAdminPanel(chatId, messageId = null) {
         lmsUsersCount = lUsers.length;
     } catch { }
 
-    const storedLms = await lms.getUserLmsSession(chatId);
-    const hasLms = Boolean(storedLms);
-    const lmsPreview = hasLms
-        ? (storedLms.length > 25 ? `${storedLms.substring(0, 10)}...${storedLms.slice(-6)}` : 'Активна')
-        : 'Не настроена';
-
     const quizLimit = aitu.MAX_SUBSCRIBERS_LIMIT || 70;
     const lmsLimit = lms.MAX_SUBSCRIBERS_LIMIT || 200;
     let allBotUsersCount = activeUsers.size;
@@ -1436,50 +1429,49 @@ async function handleAdminPanel(chatId, messageId = null) {
         allBotUsersCount = allU.length;
     } catch { }
 
-    const adminMsg = `⚙️ <b>Панель администратора GradeMaster:</b>\n\n` +
-        `👤 <b>Ваш Admin Chat ID:</b> <code>${chatId}</code>\n` +
-        `🌐 <b>Web App URL:</b> ${WEBAPP_URL}\n` +
-        `👥 <b>Всего пользователей в базе:</b> <b>${allBotUsersCount}</b> чел. (в памяти: ${activeUsers.size})\n` +
-        `📝 <b>Квизы Learn (AITU):</b> <b>${quizUsersCount} / ${quizLimit}</b> чел.\n` +
-        `📚 <b>Дедлайны LMS (Moodle):</b> <b>${lmsUsersCount} / ${lmsLimit}</b> чел.\n\n` +
-        `🔑 <b>Статус переменных окружения и сервисов:</b>\n` +
+    const adminMsg = `⚙️ <b>Панель администратора GradeMaster</b>\n\n` +
+        `🖥 <b>Рантайм и хранилище:</b>\n` +
+        `• Режим: <b>${isPolling ? 'Long Polling (VPS)' : 'Webhook'}</b> | Аптайм: <code>${uptimeStr}</code>\n` +
+        `• База: ${kvLabel} | Крон: ${hasCron ? '🟢 Активен' : '⚪ Выкл'}\n` +
         `• <code>TELEGRAM_BOT_TOKEN</code>: ${hasBotToken ? '✅ Настроен' : '❌ Не задан'}\n` +
-        `• <code>TELEGRAM_CHAT_ID</code>: ${hasAdminId ? '✅ Настроен' : '❌ Не задан'}\n` +
-        `• <code>AITU_SESSION (Learn)</code>: ${hasAitu ? `✅ Сохранена (${sessionPreview})` : '⚠️ Не сохранена'}\n` +
-        `• <code>LMS_SESSION (Moodle)</code>: ${hasLms ? `✅ Сохранена (${lmsPreview})` : '⚠️ Не сохранена'}\n` +
-        `• <code>TELEGRAM_SECRET_TOKEN</code>: ${hasSecret ? '✅ Включен' : '⚪ Не включен (опционально)'}\n\n` +
-        `🛠 <b>Команды управления:</b>\n` +
-        `• <code>/stats</code> — анонимная статистика использования\n` +
-        `• <code>/quizzes</code> — проверить квизы Learn\n` +
-        `• <code>/lms</code> — проверить дедлайны Moodle LMS\n` +
-        `• <code>/set_cookie &lt;sid&gt;</code> — обновить cookie Learn\n` +
-        `• <code>/set_lms &lt;sid&gt;</code> — подключить Moodle LMS\n` +
-        `• <code>/test_1h</code> — экстренное напоминание (за 1 час)\n` +
-        `• <code>/test_reminder</code> — тест утреннего напоминания\n` +
-        `• <code>/reply &lt;chat_id&gt; &lt;текст&gt;</code> — ответить студенту\n` +
-        `• <code>/broadcast &lt;текст&gt;</code> — разослать объявление всем\n` +
-        `• <code>/status</code> — проверить соединение с Telegram API`;
+        `• Шифрование (AES-GCM): ${hasEncKey ? '✅ Вкл' : '⚠️ Нет ключа'}\n` +
+        `• Приём веб-аналитики: ${hasIngest ? '✅ Настроен' : '⚪ Не задан'}\n` +
+        `• Tip Jar в боте: ${hasTipJarBot ? '✅ Вкл' : '⚪ Выкл'}\n\n` +
+        `👥 <b>Аудитория и подписки:</b>\n` +
+        `• Пользователей бота в базе: <b>${allBotUsersCount}</b>\n` +
+        `• Квизы Learn: <b>${quizUsersCount} / ${quizLimit}</b> (админ: ${hasAitu ? '✅' : '⚪'})\n` +
+        `• Дедлайны LMS: <b>${lmsUsersCount} / ${lmsLimit}</b> (админ: ${hasLms ? '✅' : '⚪'})\n\n` +
+        `🛠 <b>Команды:</b> <code>/stats</code> • <code>/broadcast &lt;текст&gt;</code> • <code>/reply &lt;id&gt; &lt;текст&gt;</code> • <code>/status</code>`;
 
-    const inlineKeyboard = {
-        inline_keyboard: [
-            [
-                { text: '📊 Статистика', callback_data: 'adm_stats' },
-                { text: '📝 Квизы Learn', callback_data: 'adm_quizzes' },
-                { text: '📚 Дедлайны LMS', callback_data: 'adm_lms' }
-            ],
-            [
-                { text: '🚨 Тест 1ч дедлайна', callback_data: 'adm_test_1h' },
-                { text: '🔔 Тест напоминания', callback_data: 'adm_cron' }
-            ],
-            [
-                { text: '📡 Webhook Info', callback_data: 'adm_webhookinfo' },
-                { text: '🔄 Обновить Webhook', callback_data: 'adm_setwebhook' }
-            ],
-            [
-                { text: '🏠 Главное меню', callback_data: 'adm_home' }
-            ]
+    const inlineRows = [
+        [
+            { text: '📊 Статистика', callback_data: 'adm_stats' },
+            { text: '☕ Поддержка', callback_data: 'adm_fin' }
+        ],
+        [
+            { text: '📅 Снимки (7 дн.)', callback_data: 'adm_snapshots' },
+            { text: '🔄 Обновить', callback_data: 'adm_panel' }
+        ],
+        [
+            { text: '📝 Квизы Learn', callback_data: 'adm_quizzes' },
+            { text: '📚 Дедлайны LMS', callback_data: 'adm_lms' }
+        ],
+        [
+            { text: '🚨 Тест 1ч', callback_data: 'adm_test_1h' },
+            { text: '🔔 Тест крона', callback_data: 'adm_cron' }
         ]
-    };
+    ];
+
+    if (!isPolling) {
+        inlineRows.push([
+            { text: '📡 Webhook Info', callback_data: 'adm_webhookinfo' },
+            { text: '🔄 Set Webhook', callback_data: 'adm_setwebhook' }
+        ]);
+    }
+
+    inlineRows.push([{ text: '🏠 Главное меню', callback_data: 'adm_home' }]);
+
+    const inlineKeyboard = { inline_keyboard: inlineRows };
 
     if (messageId) {
         return editMessageText(chatId, messageId, adminMsg, { reply_markup: inlineKeyboard });
@@ -1817,6 +1809,9 @@ async function handleCallbackQuery(cq) {
         }
 
         if (data === 'adm_setwebhook') {
+            if (process.env.BOT_POLLING === 'true') {
+                return sendMessage(chatId, '⚠️ Бот работает в режиме <b>Long Polling (VPS)</b> — установка Webhook отключена, чтобы не сломать приём сообщений.');
+            }
             try {
                 const webhookUrl = `${WEBAPP_URL}/api/bot`;
                 const payload = { url: webhookUrl };
@@ -1838,6 +1833,40 @@ async function handleCallbackQuery(cq) {
             } catch (err) {
                 return sendMessage(chatId, `❌ <b>Ошибка:</b> ${esc(err.message)}`);
             }
+        }
+
+        if (data === 'adm_fin') {
+            const fin = await statsEngine.getFinancialSummary();
+            const options = {
+                reply_markup: { inline_keyboard: [[{ text: '◀️ Назад в Панель управления', callback_data: 'adm_panel' }]] }
+            };
+            const heading = '☕ <b>Аналитика поддержки (Tip Jar):</b>\n\n';
+            if (!fin.available) return sendMessage(chatId, heading + 'Данные временно недоступны', options);
+
+            const clicks = fin.amounts.clicks;
+            const msg = heading +
+                `• Просмотров страницы/команды: <b>${fin.views}</b>\n` +
+                `• Выборов суммы: <b>${fin.selects}</b>\n` +
+                `• Переходов в Kaspi Pay: <b>${fin.clicks}</b>\n` +
+                `• Платформы: 🌐 Сайт: <b>${fin.byPlatform.web}</b> | 🤖 Бот: <b>${fin.byPlatform.bot}</b>\n\n` +
+                `💰 <b>Переходы по суммам:</b>\n` +
+                `• 200 ₸: <code>${clicks['200']}</code> | 500 ₸: <code>${clicks['500']}</code> | 1 000 ₸: <code>${clicks['1000']}</code> | Другая: <code>${clicks.custom}</code>`;
+            return sendMessage(chatId, msg, options);
+        }
+
+        if (data === 'adm_snapshots') {
+            const snaps = await statsEngine.getDailySnapshots(7);
+            let msg = '📅 <b>Ежедневные снимки (последние 7 дней):</b>\n\n';
+            if (!snaps || snaps.length === 0) {
+                msg += '<i>Снимков пока нет — первый сохранится автоматически при ночном прогоне крона.</i>';
+            } else {
+                for (const s of snaps) {
+                    msg += `• <code>${esc(s.date)}</code> — DAU: <b>${s.dau ?? 0}</b> (🤖 ${s.dauBot ?? 0} | 🌐 ${s.dauWeb ?? 0}), расчётов: <b>${s.calcsDay ?? s.calcsToday ?? 0}</b>\n`;
+                }
+            }
+            return sendMessage(chatId, msg, {
+                reply_markup: { inline_keyboard: [[{ text: '◀️ Назад в Панель управления', callback_data: 'adm_panel' }]] }
+            });
         }
 
         if (data === 'adm_stats') {
@@ -1907,6 +1936,26 @@ async function handleCallbackQuery(cq) {
         return sendMessage(chatId, supportReply.text, {
             ...(supportReply.reply_markup ? { reply_markup: supportReply.reply_markup } : {}),
             disable_web_page_preview: true
+        });
+    }
+
+    if (data === 'wiz_tracker') {
+        session.step = 'tracker_input';
+        return sendMessage(chatId, `🎓 <b>Трекер предметов и шансов на стипендию:</b>\n\nОтправь список предметов с баллами за РегМид и РегЭнд (по одному на строку):\n<code>Матанализ 80 85\nАлгоритмы 75 80\nАнглийский 90 95</code>\n\n<i>Формат:</i> <code>[Название] РегМид РегЭнд [Файнал]</code>`, { reply_markup: getCancelKeyboard() });
+    }
+
+    if (data === 'wiz_templates') {
+        session.step = 'template_input';
+        return sendMessage(chatId, `📚 <b>Предметные шаблоны (произвольные веса):</b>\n\nОтправь пары <code>Вес:Балл</code> (сумма весов = 100%):\n` +
+            `• <b>Стандарт (30/30/40):</b> <code>30:85, 30:90, 40:80</code>\n` +
+            `• <b>Лабы 40% (40/20/40):</b> <code>Лабы 40:95, Квизы 20:80, Файнал 40:75</code>\n` +
+            `• <b>Квизы 40% (20/40/40):</b> <code>20:90, 40:85, 40:80</code>`, { reply_markup: getCancelKeyboard() });
+    }
+
+    if (data === 'wiz_help') {
+        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(actorId);
+        return sendMessage(chatId, getFoolproofHelpText(isGauharUser), {
+            reply_markup: getCalculatorsInlineKeyboard()
         });
     }
 
@@ -2876,14 +2925,14 @@ async function handleMessage(msg) {
                 `👇 <i>Выбирай нужный калькулятор на кнопках ниже:</i>`;
         } else {
             welcome = `<b>GradeMaster Bot</b> — калькулятор выживания в AITU.\n\n` +
-                `Считаю оценки, шансы на стипендию, лимиты пропусков и держу дедлайны:\n\n` +
-                `• <b>Быстрый расчёт:</b> <code>/calc 80 85</code> (или жми кнопки ниже)\n` +
-                `• <b>GPA за триместр:</b> <code>/gpa 90 3, 85 4</code>\n` +
+                `Можно просто написать <code>80 85</code> (РегМид и РегЭнд) без команд, или использовать:\n\n` +
+                `• <b>Итоговая оценка:</b> <code>/calc 80 85</code>\n` +
+                `• <b>Трекер стипендии:</b> <code>/tracker</code>\n` +
+                `• <b>GPA триместра:</b> <code>/gpa 90 3, B+ 4</code>\n` +
                 `• <b>Посещаемость:</b> <code>/att 3</code>\n` +
-                `• <b>Дедлайны LMS:</b> <code>/lms</code>\n` +
-                `• <b>Квизы Learn:</b> <code>/quizzes</code> (подключение: <code>/cookie</code>)\n` +
-                `• <b>Все команды:</b> <code>/help</code>\n\n` +
-                `Выбирай калькулятор на клавиатуре внизу 👇`;
+                `• <b>Дедлайны LMS и квизы:</b> <code>/lms</code> • <code>/quizzes</code> (<code>/cookie</code>)\n` +
+                `• <b>Все команды:</b> <code>/help</code> • <b>Поддержка:</b> <code>/support</code>\n\n` +
+                `Выбирай нужный калькулятор на клавиатуре ниже 👇`;
         }
 
         return sendMessage(chatId, welcome, {
@@ -3268,6 +3317,47 @@ async function handleMessage(msg) {
         });
     }
 
+    // 2.0.2. Компактные меню категорий ("🧮 Калькуляторы ▾" и "⚙️ Прочее ▾")
+    if (text === '🧮 Калькуляторы ▾' || text === 'Калькуляторы') {
+        return sendMessage(chatId, '🧮 <b>Выберите калькулятор:</b>', {
+            reply_markup: {
+                inline_keyboard: [
+                    [
+                        { text: '📋 Посещаемость', callback_data: 'wiz_att' },
+                        { text: '🎓 Трекер стипендии', callback_data: 'wiz_tracker' }
+                    ],
+                    [
+                        { text: '📈 Кумулятивный GPA', callback_data: 'wiz_cgpa' },
+                        { text: '🔄 Конвертер GPA', callback_data: 'wiz_conv' }
+                    ],
+                    [
+                        { text: '📚 Предметные шаблоны', callback_data: 'wiz_templates' }
+                    ]
+                ]
+            }
+        });
+    }
+
+    if (text === '⚙️ Прочее ▾' || text === 'Прочее') {
+        return sendMessage(chatId, '⚙️ <b>Дополнительно:</b>', {
+            reply_markup: {
+                inline_keyboard: [
+                    [
+                        { text: '🌐 Открыть сайт', url: WEBAPP_URL },
+                        { text: '☕ Поддержать', callback_data: 'wiz_support' }
+                    ],
+                    [
+                        { text: '🍪 Дедлайны / Куки', callback_data: 'wiz_cookie_guide' },
+                        { text: '💬 Обратная связь', callback_data: 'wiz_feed' }
+                    ],
+                    [
+                        { text: '❓ Инструкция', callback_data: 'wiz_help' }
+                    ]
+                ]
+            }
+        });
+    }
+
     // 2.0.5. /support или /donate (Tip Jar — добровольная поддержка)
     if (text === '/support' || text === '/donate') {
         await statsEngine.recordFinancialEvent({ finAction: 'support_view', platform: 'bot' }).catch(() => { });
@@ -3509,6 +3599,27 @@ async function handleMessage(msg) {
         return sendMessage(chatId, `🔄 <b>Синхронизировано из Moodle LMS!</b>\n${studentGreeting}${report}`, { reply_markup: getMainKeyboard(chatId) });
     }
 
+    if (text === 'Трекер стипендии') {
+        session.step = 'tracker_input';
+        return sendMessage(chatId, `🎓 <b>Трекер предметов и шансов на стипендию:</b>\n\nОтправь список предметов с баллами за РегМид и РегЭнд (по одному на строку):\n<code>Матанализ 80 85\nАлгоритмы 75 80\nАнглийский 90 95</code>\n\n<i>Формат:</i> <code>[Название] РегМид РегЭнд [Файнал]</code>`, { reply_markup: getCancelKeyboard() });
+    }
+
+    if (text === 'Шаблоны' || /^\/(?:templates|шаблоны)(?:\s|$)/i.test(text)) {
+        const raw = text === 'Шаблоны' ? '' : text.replace(/^\/(?:templates|шаблоны)\s*/i, '').trim();
+        if (!raw) {
+            session.step = 'template_input';
+            return sendMessage(chatId, `📚 <b>Предметные шаблоны (произвольные веса):</b>\n\nОтправь пары <code>Вес:Балл</code> (сумма весов = 100%):\n` +
+                `• <b>Стандарт (30/30/40):</b> <code>30:85, 30:90, 40:80</code>\n` +
+                `• <b>Лабы 40% (40/20/40):</b> <code>Лабы 40:95, Квизы 20:80, Файнал 40:75</code>\n` +
+                `• <b>Квизы 40% (20/40/40):</b> <code>20:90, 40:85, 40:80</code>`, { reply_markup: getCancelKeyboard() });
+        }
+        const res = calculateTemplateReport(raw);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'other', platform: 'bot' }).catch(() => { });
+        }
+        return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
+    }
+
     if (/^\/(?:tracker|stipend)(?:\s|$)/i.test(text)) {
         const raw = text.replace(/^\/(?:tracker|stipend)\s*/i, '');
         if (!raw.trim()) {
@@ -3522,6 +3633,24 @@ async function handleMessage(msg) {
     }
 
     // 9. Пошаговые сценарии (Interactive Wizard Steps)
+    if (session.step === 'tracker_input') {
+        clearSession(sessionKey);
+        const res = calculateTrackerReport(text, isGauharUser);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'tracker', platform: 'bot' }).catch(() => { });
+        }
+        return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
+    }
+
+    if (session.step === 'template_input') {
+        clearSession(sessionKey);
+        const res = calculateTemplateReport(text);
+        if (!isReportValidationError(res)) {
+            await statsEngine.recordCalculation({ calcType: 'other', platform: 'bot' }).catch(() => { });
+        }
+        return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
+    }
+
     if (session.step === 'total_regmid') {
         const val = parseFloat(text);
         if (isNaN(val) || val < 0 || val > 100) {
@@ -3831,7 +3960,53 @@ module.exports = async function handler(req, res) {
     }
 };
 
+// 5.5. Предметный шаблон (произвольные веса компонентов)
+function calculateTemplateReport(inputStr) {
+    const items = String(inputStr || '').split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+    if (items.length === 0) {
+        return '❌ <b>Ошибка:</b> Укажите пары <code>Вес:Балл</code>. Пример: <code>30:85, 30:90, 40:80</code>';
+    }
+
+    let totalWeight = 0;
+    let totalScore = 0;
+    const rows = [];
+
+    for (let i = 0; i < items.length; i++) {
+        const match = items[i].match(/^(.*?)\s*(-?\d+(?:[.,]\d+)?)\s*[:=]\s*(-?\d+(?:[.,]\d+)?)$/);
+        if (!match) {
+            return `❌ <b>Ошибка в элементе #${i + 1} («${esc(items[i])}»):</b>\nОжидается формат <code>Вес:Балл</code> (например, <code>30:85</code> или <code>Лабы 40:95</code>).`;
+        }
+        const label = match[1].trim() || `Компонент ${i + 1}`;
+        const weight = Number(match[2].replace(',', '.'));
+        const score = Number(match[3].replace(',', '.'));
+        if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+            return `❌ <b>Ошибка в «${esc(label)}»:</b> Вес должен быть от 1 до 100%.`;
+        }
+        if (!Number.isFinite(score) || score < 0 || score > 100) {
+            return `❌ <b>Ошибка в «${esc(label)}»:</b> Балл должен быть от 0 до 100.`;
+        }
+        totalWeight += weight;
+        const contrib = (score * weight) / 100;
+        totalScore += contrib;
+        rows.push({ label, weight, score, contrib });
+    }
+
+    if (Math.abs(totalWeight - 100) > 0.01) {
+        return `❌ <b>Ошибка:</b> Сумма весов равна <b>${totalWeight.toFixed(1)}%</b>, а должна быть ровно <b>100%</b>.`;
+    }
+
+    const info = percentageToGradeInfo(totalScore);
+    let msg = `📚 <b>Расчёт по предметному шаблону:</b>\n\n`;
+    rows.forEach(r => {
+        msg += `• <b>${esc(r.label)}</b> (${r.weight}%): <code>${r.score}</code> → <b>+${r.contrib.toFixed(2)}</b>\n`;
+    });
+    msg += `\n🎯 <b>Итоговый балл:</b> <code>${totalScore.toFixed(2)}%</code>\n` +
+        `🔤 <b>Оценка:</b> <b>${info.letter}</b> (ECTS: <b>${info.ects}</b>, GPA: <b>${info.gpa.toFixed(2)}</b>)`;
+    return msg;
+}
+
 module.exports.percentageToGradeInfo = percentageToGradeInfo;
+module.exports.calculateTemplateReport = calculateTemplateReport;
 module.exports.calculateGradeReport = calculateGradeReport;
 module.exports.calculateGPAReport = calculateGPAReport;
 module.exports.calculateTrackerReport = calculateTrackerReport;

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Конвертер оценок и GPA</title>
+    <meta name="theme-color" content="#f8f8f6">
+    <link rel="manifest" href="../manifest.json">
+    <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="../icons/icon-192.svg">
+    <link rel="stylesheet" href="../style/style.css">
+    <link rel="stylesheet" href="../style/styleForAtt.css">
+    <link rel="stylesheet" href="../style/navbarResponsive.css">
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
+    <script src="../js/ga-init.js"></script>
+</head>
+
+<body>
+    <nav class="navbar">
+        <a href="../index.html" class="nav-button" data-translate="nav_home">← Home</a>
+        <div class="nav-buttons">
+            <select id="language-toggle" class="nav-button" aria-label="Язык">
+                <option value="ru" lang="ru">Русский</option>
+                <option value="kk" lang="kk">Қазақша</option>
+                <option value="en" lang="en">English</option>
+            </select>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h1 data-translate="option_converter_title">Конвертер оценок и GPA</h1>
+
+        <p class="description" data-translate="converter_description">
+            Переводите проценты (0–100%) в буквенную оценку, ECTS и 4.00 GPA — или наоборот.
+        </p>
+
+        <div class="input-group">
+            <label for="gradeInput" data-translate="converter_input_label">Введите балл (0–100) или букву (A, B+, C-, FX, F):</label>
+            <input type="text" id="gradeInput" required aria-invalid="false" data-translate="converter_placeholder" data-translate-type="placeholder" placeholder="Например: 87 или B+">
+        </div>
+
+        <div class="quick-chips" role="group" aria-label="Quick grade examples">
+            <button type="button" class="quick-chip" data-convert-preset="95">95%</button>
+            <button type="button" class="quick-chip" data-convert-preset="90">90%</button>
+            <button type="button" class="quick-chip" data-convert-preset="85">85%</button>
+            <button type="button" class="quick-chip" data-convert-preset="70">70%</button>
+            <button type="button" class="quick-chip" data-convert-preset="50">50%</button>
+            <button type="button" class="quick-chip" data-convert-preset="A-">A−</button>
+            <button type="button" class="quick-chip" data-convert-preset="B+">B+</button>
+        </div>
+
+        <button id="convert-grade" data-translate="converter_btn">Конвертировать</button>
+
+        <div id="result" role="status" aria-live="polite" class="result"></div>
+    </div>
+
+    <footer>
+        <span data-translate="footer_copyright">&copy; 2024–2035 Not_404. If you encounter a bug, contact me via Telegram</span>
+        <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
+    </footer>
+
+    <script src="../js/language.js"></script>
+    <script src="../js/localization.js"></script>
+    <script src="../js/converter.js"></script>
+    <script src="../js/analytics.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
+</body>
+
+</html>
+

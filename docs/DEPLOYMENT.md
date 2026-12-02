@@ -1,0 +1,56 @@
+# Развёртывание (Docker, Vercel, Redis и CI/CD)
+
+## 1. Переменные окружения
+
+Полный шаблон — в [`.env.example`](../.env.example).
+
+| Переменная | Где задаётся | Назначение |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | VPS, Vercel (Feedback) | Токен бота от `@BotFather` |
+| `ADMIN_CHAT_ID` | VPS | ID администраторов через запятую (`/admin`, `/stats`, `/broadcast`) |
+| `TELEGRAM_CHAT_ID` | Vercel | Чат для заявок обратной связи (`api/telegram.js`) |
+| `SESSION_ENC_KEY` | VPS | 32-байтный base64-ключ AES-256-GCM (`openssl rand -base64 32`) |
+| `CRON_SECRET` | VPS, Vercel | Bearer-секрет для `/api/cron` и `GET /api/stats` |
+| `ANALYTICS_BACKEND_URL` | **Только Vercel** | Полный HTTPS URL приёмника VPS (`https://<host>/api/analytics/events`) |
+| `ANALYTICS_BACKEND_TOKEN` | **Только Vercel** | Bearer-токен отправителя релея |
+| `ANALYTICS_INGEST_TOKEN` | **Только VPS** | Bearer-токен приёмника (совпадает с `ANALYTICS_BACKEND_TOKEN`) |
+| `TIP_JAR_ENABLED` / `TIP_JAR_URL` / `TIP_JAR_RECIPIENT` | Vercel (и опц. VPS) | Включение страницы `/support` и публичная ссылка `https://pay.kaspi.kz/pay/...` |
+| `TIP_JAR_BOT_ENABLED` | VPS | Показ ссылки на `/support` в ответе `/support` бота |
+| `WEBAPP_URL` | VPS, Vercel | Публичный HTTPS-домен сайта (по умолчанию `https://calculator-not-404.vercel.app`) |
+
+## 2. Запуск бота и Redis на VPS (Docker)
+
+`docker-compose.yml` поднимает два контейнера (`bot` и `redis:7.4-alpine` с AOF) без публикации портов наружу.
+
+```bash
+git clone https://github.com/Diasb4/Calculator.git /opt/grademaster
+cd /opt/grademaster
+cp .env.example .env && chmod 600 .env
+# Заполнить секреты в .env
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+Для приёма веб-аналитики с Vercel опубликуйте порт контейнера на `127.0.0.1` через локальный `docker-compose.override.yml` (например, `127.0.0.1:3010:3000`) и проксируйте его через HTTPS reverse proxy (Nginx / Caddy / Cloudflare Tunnel). Подробнее — в [docs/analytics-relay.md](analytics-relay.md).
+
+## 3. Деплой сайта на Vercel
+
+1. Подключите репозиторий `Diasb4/Calculator` (Root Directory — корень репозитория).
+2. В **Settings → Environment Variables (Production)** задайте `ANALYTICS_BACKEND_URL`, `ANALYTICS_BACKEND_TOKEN`, `TIP_JAR_ENABLED`, `TIP_JAR_URL`, `TIP_JAR_RECIPIENT`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+3. Не задавайте `ANALYTICS_INGEST_TOKEN` на Vercel и не включайте Vercel Cron (крон работает на VPS).
+4. `vercel.json` настраивает rewrite `/support` → `/main/Support.html` и заголовки безопасности.
+
+## 4. Локальное тестирование бота (песочница)
+
+Чтобы проверить бота на своём ПК, не затрагивая прод на VPS:
+1. Создайте тестового бота в `@BotFather`.
+2. Укажите в локальном `.env`: `TELEGRAM_BOT_TOKEN=<test_token>`, `ADMIN_CHAT_ID=<your_id>`, `BOT_POLLING=true`, оставив `REDIS_URL`, `KV_REST_API_URL` и `ANALYTICS_BACKEND_URL` пустыми (In-Memory режим).
+3. Запустите `npm start`.
+
+## 5. CI/CD (GitHub Actions)
+
+- `.github/workflows/ci.yml` — запускается на каждый `push` в `main` и PR:
+  - `npm ci --ignore-scripts`, `npm audit --audit-level=moderate`
+  - `npm run check` (синтаксис JS и проверка секретов), `npm test`
+  - валидация `docker-compose.yml` и тестовая сборка Docker-образа (`docker build`).
+

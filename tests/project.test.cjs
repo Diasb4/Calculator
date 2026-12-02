@@ -66,11 +66,15 @@ for (const page of pages) {
             const theme = document.getElementById('theme-toggle');
             theme.click();
             assert.equal(document.body.classList.contains('dark-mode'), true);
-            assert.match(theme.textContent, /☀️ Тақырып/);
+            assert.equal(theme.textContent, 'Тақырып: күңгірт');
+            assert.equal(theme.getAttribute('aria-pressed'), 'true');
             run('switchLanguage("en")');
-            assert.match(theme.textContent, /☀️ Theme/);
+            assert.equal(theme.textContent, 'Theme: dark');
+            assert.equal(theme.getAttribute('aria-pressed'), 'true');
             theme.click();
             assert.equal(document.body.classList.contains('dark-mode'), false);
+            assert.equal(theme.textContent, 'Theme: light');
+            assert.equal(theme.getAttribute('aria-pressed'), 'false');
         });
     }
 }
@@ -109,15 +113,61 @@ test('final grade: zero is a real exam score, empty is a forecast, invalid score
         setValues(app, { final: value }); app.run('calculate()');
         assert.ok(result.querySelector('[data-translate="error_invalid"]'));
     }
-    setValues(app, { final: '' }); app.run('calculate()');
+    setValues(app, { regend: 88, final: '' }); app.run('calculate()');
     assert.ok(result.querySelector('[data-translate="for_pass"]'));
-    setValues(app, { final: 80 }); app.run('calculate()');
+    assert.deepEqual([...result.querySelectorAll('.prediction-score')].map(score => score.textContent.trim()), [
+        '50 / 100', '50 / 100', '99 / 100'
+    ]);
+    setValues(app, { regend: 80, final: 80 }); app.run('calculate()');
     assert.match(result.textContent, /80\.00/);
     assert.ok(result.querySelector('[data-translate="scholarship_title"]'));
     // Language changes keep the displayed calculation even after editing inputs.
     setValues(app, { final: 10 }); app.run('switchLanguage("en")');
     assert.match(result.textContent, /80\.00/);
     assert.match(result.textContent, /Regular scholarship/);
+    assert.match(result.textContent, /This calculation covers one course/);
+});
+
+test('tracker holds the overall forecast until all listed courses have valid grades', () => {
+    const app = loadPage('main/ScholarshipTracker.html', { language: 'en' });
+    const { document } = app;
+    const update = (field, value) => {
+        field.value = value;
+        field.dispatchEvent(app.event('input'));
+    };
+    assert.equal(document.getElementById('gauge70Value').textContent, '—');
+    assert.match(document.getElementById('trackerCoverage').textContent, /0 of 6/);
+    const courses = [...document.querySelectorAll('.subject-card')];
+    update(courses[0].querySelector('.input-regmid'), '80');
+    update(courses[0].querySelector('.input-regend'), '88');
+    assert.match(document.getElementById('trackerCoverage').textContent, /1 of 6/);
+    assert.equal(document.getElementById('gauge70Value').textContent, '—');
+
+    for (const course of courses.slice(1)) {
+        update(course.querySelector('.input-regmid'), '80');
+        update(course.querySelector('.input-regend'), '88');
+    }
+    assert.match(document.getElementById('trackerCoverage').textContent, /6 of 6/);
+    assert.equal(document.getElementById('gauge70Value').textContent, '89%');
+    assert.equal(document.getElementById('gauge90Value').textContent, '<1%');
+    update(courses[5].querySelector('.input-regend'), '');
+    assert.match(document.getElementById('trackerCoverage').textContent, /5 of 6/);
+    assert.equal(document.getElementById('gauge70Value').textContent, '—');
+});
+
+test('tracker compact view keeps entered grades and persists on the device', () => {
+    const app = loadPage('main/ScholarshipTracker.html', { language: 'en', saved: { trackerCompact: 'true' } });
+    const toggle = app.document.getElementById('trackerCompact');
+    const list = app.document.getElementById('subjectsList');
+    const field = list.querySelector('.input-regmid');
+    field.value = '80';
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    assert.ok(list.classList.contains('is-compact'));
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(list.classList.contains('is-compact'), false);
+    assert.equal(field.value, '80');
+    assert.equal(app.preferences.get('trackerCompact'), 'false');
 });
 
 test('GPA: weighted credits, escaped names, dynamic translation and fractional count rejection', () => {
@@ -435,6 +485,9 @@ test('Telegram bot: calculateGradeReport with and without final exam', () => {
     const reportWithFinal = bot.calculateGradeReport(80, 80, 80);
     assert.match(reportWithFinal, /80\.00/);
     assert.match(reportWithFinal, /Обычная стипендия/);
+    assert.match(reportWithFinal, /по этому предмету порог 70 баллов достигнут/);
+    assert.match(reportWithFinal, /учитываются оценки по всем предметам/);
+    assert.match(bot.calculateGradeReport(90, 90, 90), /по этому предмету порог 90 баллов достигнут/);
 
     // With failed final exam (<25)
     const reportFailFinal = bot.calculateGradeReport(80, 80, 20);
@@ -449,6 +502,7 @@ test('Telegram bot: calculateGradeReport with and without final exam', () => {
     assert.match(reportForecast, /Прогноз/i);
     assert.match(reportForecast, /Для сдачи/);
     assert.match(reportForecast, /Обычная стипендия/);
+    assert.match(reportForecast, /прогноз по одному предмету/i);
 });
 
 test('Telegram bot: calculateGPAReport processes lines with percentages and letters', () => {
@@ -527,12 +581,19 @@ test('Telegram bot: calculateTrackerReport processes multi-course inputs and rep
     assert.match(report, /Шанс на обычную стипендию/);
     assert.match(report, /Критический экзамен/);
     assert.match(report, /Матанализ/);
+    assert.match(report, /Предметов в расчёте: <b>3<\/b>/);
+    const unlikely = bot.calculateTrackerReport('Курс А: 50 50\nКурс Б: 50 50');
+    assert.match(unlikely, /Шанс на обычную стипендию.*&lt;1%/);
+    assert.doesNotMatch(unlikely, /недостижим/);
+    const unlikelyHigh = bot.calculateTrackerReport('Курс А: 85 85\nКурс Б: 85 85\nКурс В: 85 85');
+    assert.match(unlikelyHigh, /Шанс на повышенную.*&lt;1%/);
 
     // Failed threshold course
     const failInput = `Матанализ 80 85\nФизика 20 70`;
     const failReport = bot.calculateTrackerReport(failInput);
     assert.match(failReport, /Шанс на обычную стипендию.*0%/);
     assert.match(failReport, /Недопуск/);
+    assert.match(failReport, /Порог 70 баллов недостижим/);
 
     // LMS screenshot format (Probability Theory, Register Midterm, Register Endterm)
     const lmsSample = `Probability Theory
@@ -1122,7 +1183,8 @@ test('Telegram Bot: Trolling pack 2.0 for Gaukhar (attendance, grade, GPA, help,
 
     // 2. Grade forecast trolling (scholarship vs pass)
     const gauharScholarship = bot.calculateGradeReport(85, 85, null, true);
-    assert.match(gauharScholarship, /стипендия на горизонте! Главное теперь — не забудь карту/);
+    assert.match(gauharScholarship, /Гаухар, цель по этому предмету в пределах досягаемости/);
+    assert.match(gauharScholarship, /учитываются оценки по всем предметам/);
 
     const gauharPass = bot.calculateGradeReport(55, 55, null, true);
     assert.match(gauharPass, /главное на экзамен не забудь прийти! Паспорт, ручку и голову/);
@@ -3185,14 +3247,39 @@ test('SessionID validation: handles pipes ||, quotes, Cookie-Editor JSON, specia
     }
 });
 
-test('PWA cache configuration: analytics is cached and localization preserves the current cache', () => {
+test('PWA cache configuration: analytics is cached and the service worker owns cache rotation', async () => {
     const swContent = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-    const cacheName = swContent.match(/const CACHE_NAME = '([^']+)'/)[1];
-    assert.match(swContent, /'\.\/js\/analytics\.js'/);
+    const handlers = new Map();
+    const deleted = [];
+    const retired = 'grademaster-v1';
+    let active;
+    let assets;
+    let claimed = false;
+    vm.runInNewContext(swContent, {
+        self: {
+            addEventListener: (event, handler) => handlers.set(event, handler),
+            skipWaiting() {},
+            clients: { claim() { claimed = true; } }
+        },
+        caches: {
+            async open(name) {
+                active = name;
+                return { addAll(list) { assets = list; } };
+            },
+            async keys() { return [active, retired, 'unrelated-cache']; },
+            async delete(name) { deleted.push(name); }
+        }
+    });
+    const runEvent = type => new Promise(resolve => handlers.get(type)({ waitUntil: resolve }));
+    await runEvent('install');
+    assert.ok(assets.includes('./js/analytics.js'));
+    assert.ok(assets.includes('./main/ScholarshipTracker.html'));
+    await runEvent('activate');
+    assert.deepEqual(deleted, [retired]);
+    assert.equal(claimed, true);
 
     const locContent = fs.readFileSync(path.join(root, 'js/localization.js'), 'utf8');
-    assert.ok(locContent.includes(`name !== '${cacheName}'`));
-    assert.doesNotMatch(locContent, /name !== 'grademaster-v2'/);
+    assert.doesNotMatch(locContent, /caches\.delete\(/);
 });
 
 test('TotalCalculator: corrupt share links show danger error and robust pick handles non-arrays', () => {
@@ -3251,12 +3338,13 @@ test('Telegram bot: calculateGradeReport FX on final exam does not show scholars
     // RM: 90, RE: 90 -> regterm: 90. Final: 40 (< 50 => FX). Total: 54 + 16 = 70.
     const reportGauhar = bot.calculateGradeReport(90, 90, 40, true);
     assert.match(reportGauhar, /Пересдача \(FX \/ Retake\)/);
-    assert.doesNotMatch(reportGauhar, /стипендия на горизонте/i);
+    assert.doesNotMatch(reportGauhar, /этот предмет закрыт|порог 70 баллов достигнут/i);
     assert.match(reportGauhar, /подготовиться к пересдаче/i);
 
     // When final >= 50 and total >= 70, scholarship note is present
     const passReport = bot.calculateGradeReport(90, 90, 75, true);
-    assert.match(passReport, /стипендия на горизонте/i);
+    assert.match(passReport, /Гаухар, этот предмет закрыт/);
+    assert.match(passReport, /по этому предмету порог 70 баллов достигнут/);
 });
 
 test('Telegram bot: rawSendMessage splits oversized messages and handles HTML entity parse fallback', async () => {

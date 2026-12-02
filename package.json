@@ -7,12 +7,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test tests/*.test.cjs",
-    "check": "node .github/scripts/check-ci.js",
-    "test:deploy": "bash tests/deploy-vps.test.sh",
-    "test:deploy:docker": "bash tests/deploy-vps.docker.test.sh",
-    "test:financial:redis": "bash .github/scripts/test-financial-redis.sh",
-    "test:security:redis": "node .github/scripts/check-redis-security.js",
-    "audit:secrets": "python .github/scripts/scan-secrets.py"
+    "check": "node .github/scripts/check-ci.js"
   },
   "dependencies": {
     "redis": "^6.3.0",

@@ -150,6 +150,68 @@ test('unavailable financial counters do not block the product snapshot or become
     assert.equal(Object.hasOwn(stored.finStats, 'clicks'), false);
 });
 
+test('admin support callback shows unavailable on failed reads and real counters after recovery', async t => {
+    const chatId = 456789;
+    const secret = 'admin-support-fixture';
+    const token = '123456:fixture';
+    const kvUrl = 'https://kv.fixture.invalid';
+    env(t, { ...noKv, NODE_ENV: 'production', VERCEL_ENV: undefined,
+        KV_REST_API_URL: kvUrl, KV_REST_API_TOKEN: 'fixture', TELEGRAM_BOT_TOKEN: token,
+        TELEGRAM_SECRET_TOKEN: secret, ADMIN_CHAT_ID: String(chatId), BOT_POLLING: 'false' });
+    const bot = require('../api/bot/index.js');
+    const messages = [];
+    let financialResponse;
+    t.mock.method(global, 'fetch', async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (url === kvUrl + '/pipeline') {
+            if (body.every(([command, key]) => command === 'GET' && key.startsWith('gm:fin:'))) {
+                return financialResponse(body);
+            }
+            return { ok: true, json: async () => body.map(() => ({ result: 1 })) };
+        }
+        if (url === kvUrl) return { ok: true, json: async () => ({ result: 1 }) };
+        assert.ok(url.startsWith('https://api.telegram.org/bot' + token + '/'));
+        if (url.endsWith('/sendMessage')) messages.push(body);
+        return { ok: true, json: async () => ({ ok: true, result: true }) };
+    });
+    async function openSupport() {
+        const res = response();
+        await bot({ method: 'POST', headers: { 'x-telegram-bot-api-secret-token': secret }, body: {
+            callback_query: { id: 'support-fixture', from: { id: chatId }, data: 'adm_fin',
+                message: { chat: { type: 'private', id: chatId }, message_id: 1 } }
+        } }, res);
+        assert.equal(res.code, 200);
+        assert.equal(messages.length, 1);
+        const message = messages.pop();
+        assert.equal(message.reply_markup.inline_keyboard[0][0].callback_data, 'adm_panel');
+        return message.text;
+    }
+    const unavailable = async () => {
+        const text = await openSupport();
+        assert.match(text, /Данные временно недоступны/);
+        assert.doesNotMatch(text, /\d/);
+    };
+    financialResponse = () => ({ ok: false, status: 503 });
+    await unavailable();
+    financialResponse = commands => ({ ok: true, json: async () =>
+        commands.map((_, i) => i === 0 ? { error: 'read failed' } : { result: null }) });
+    await unavailable();
+
+    const counts = new Map();
+    financialResponse = commands => ({ ok: true, json: async () =>
+        commands.map(([, key]) => ({ result: counts.get(key) ?? null })) });
+    assert.match(await openSupport(), /Переходов в Kaspi Pay: <b>0<\/b>/);
+    counts.set('gm:fin:clicks:total', '3');
+    counts.set('gm:fin:clicks:amount:500', '2');
+    const recovered = await openSupport();
+    assert.match(recovered, /Переходов в Kaspi Pay: <b>3<\/b>/);
+    assert.match(recovered, /500 ₸: <code>2<\/code>/);
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    await unavailable();
+    assert.match(await engine.formatStatsTelegram(), /Аналитика поддержки:<\/b> Данные временно недоступны/);
+});
+
 function loadSupport(config, options = {}) {
     const { document, window: domWindow } = parseHTML(fs.readFileSync(path.join(root, 'main/Support.html'), 'utf8'));
     const events = [];

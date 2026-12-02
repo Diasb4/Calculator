@@ -1,15 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
-    const pages = new Set([
-        'main/TotalCalculator.html', 'main/ScholarshipTracker.html', 'main/CalculatorGPA.html',
-        'main/templated_calculator.html', 'main/CumulativeGPA.html', 'main/AttendanceCalculator.html'
-    ]);
-    document.querySelectorAll('[data-page]').forEach(button => {
-        const target = button.dataset.page;
-        if (!pages.has(target)) return;
-        button.addEventListener('click', () => {
-            trackNavigation(button.dataset.navigation);
-            window.location.href = target;
-        });
+    document.querySelectorAll('a[data-navigation]').forEach(link => {
+        link.addEventListener('click', () => trackNavigation(link.dataset.navigation));
     });
 });
 

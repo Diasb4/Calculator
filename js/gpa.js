@@ -14,6 +14,28 @@ function percentageToGPA(percentage) {
     return 0.0;
 }
 
+const LETTER_GPA_MAP = {
+    'A': 4.00, 'A-': 3.67,
+    'B+': 3.33, 'B': 3.00, 'B-': 2.67,
+    'C+': 2.33, 'C': 2.00, 'C-': 1.67,
+    'D+': 1.33, 'D': 1.00,
+    'FX': 0.00, 'F': 0.00
+};
+
+function parseGradeInput(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return null;
+    const upper = trimmed.toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(LETTER_GPA_MAP, upper)) {
+        return { display: upper, gpa: LETTER_GPA_MAP[upper] };
+    }
+    const num = Number(trimmed.replace(',', '.'));
+    if (Number.isFinite(num) && num >= 0 && num <= 100) {
+        return { display: `${num}%`, gpa: percentageToGPA(num) };
+    }
+    return null;
+}
+
 // Генерация формы для предметов
 document.getElementById('generate-subjects').addEventListener('click', function () {
     const subjectsCount = Number(document.getElementById('subjects-count').value);
@@ -35,7 +57,7 @@ document.getElementById('generate-subjects').addEventListener('click', function 
         subjectDiv.innerHTML = `
                     <input type="text" class="subject-name" placeholder="${getTranslation('subject_name', {number: i + 1})}" data-translate="subject_name" data-translate-type="placeholder" data-translate-params='{"number":${i + 1}}' >
                     <input type="number" class="subject-credits" placeholder="${getTranslation('cumulative_credits')}" data-translate="cumulative_credits" data-translate-type="placeholder" min="0" step="0.5" value="">
-                    <input type="number" class="subject-grade" placeholder="${getTranslation('grade_percentage')}" data-translate="grade_percentage" data-translate-type="placeholder" min="0" max="100" value="">
+                    <input type="text" class="subject-grade" placeholder="${getTranslation('grade_percentage')}" data-translate="grade_percentage" data-translate-type="placeholder" value="">
                     <button class="remove-subject" data-translate="remove_item" data-translate-type="aria-label">×</button>
                 `;
         container.appendChild(subjectDiv);
@@ -87,7 +109,7 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
     subjectInputs.forEach((input, index) => {
         const name = input.querySelector('.subject-name').value;
         const credits = parseFloat(input.querySelector('.subject-credits').value);
-        const grade = parseFloat(input.querySelector('.subject-grade').value);
+        const parsedGrade = parseGradeInput(input.querySelector('.subject-grade').value);
 
         // Проверяем валидность данных
         if (!Number.isFinite(credits) || credits <= 0) {
@@ -97,7 +119,7 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
             input.querySelector('.subject-credits').style.borderColor = '';
         }
 
-        if (isNaN(grade) || grade < 0 || grade > 100) {
+        if (!parsedGrade) {
             input.querySelector('.subject-grade').style.borderColor = '#dc3545';
             hasErrors = true;
         } else {
@@ -105,8 +127,8 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
         }
 
         // Если данные валидны, добавляем к расчетам
-        if (Number.isFinite(credits) && credits > 0 && !isNaN(grade) && grade >= 0 && grade <= 100) {
-            const gpa = percentageToGPA(grade);
+        if (Number.isFinite(credits) && credits > 0 && parsedGrade) {
+            const gpa = parsedGrade.gpa;
             const weightedGPA = gpa * credits;
             totalWeightedGPA += weightedGPA;
             totalCredits += credits;
@@ -116,7 +138,7 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
                         <tr>
                             <td>${name ? escapeHTML(name) : translationHTML('subject') + ' ' + (index + 1)}</td>
                             <td>${credits}</td>
-                            <td>${grade}%</td>
+                            <td>${parsedGrade.display}</td>
                             <td>${gpa.toFixed(2)}</td>
                             <td>${weightedGPA.toFixed(2)}</td>
                         </tr>

@@ -28,6 +28,11 @@ function updateModeDisplay() {
     display.textContent = `${getTranslation('current_mode')} ${currentMode}`;
 }
 
+function requiredExamScore(score, comment) {
+    return `<p class="prediction-score">${score} <span>/ 100</span></p>` +
+        (comment ? `<p class="prediction-comment">${comment}</p>` : '');
+}
+
 function showComment(text, type = 'warning') {
     const resultDiv = document.getElementById('result');
     resultDiv.className = `result ${type} show`;
@@ -45,22 +50,9 @@ function closeModeDropdown() {
     dropdown.classList.remove('show');
 }
 
-function updateBodyPaddingForNavbar() {
-    const navbar = document.querySelector('nav.navbar');
-    if (!navbar) return;
-
-    const extraPadding = 12;
-    document.body.style.paddingTop = `${navbar.offsetHeight + extraPadding}px`;
-}
-
 // Инициализация при загрузке страницы
 document.addEventListener('DOMContentLoaded', function () {
     updateModeDisplay();
-    updateBodyPaddingForNavbar();
-
-    window.addEventListener('resize', updateBodyPaddingForNavbar);
-    window.addEventListener('orientationchange', updateBodyPaddingForNavbar);
-    setTimeout(updateBodyPaddingForNavbar, 50);
 
     // Обработчики для выпадающего меню режимов
     const modeToggle = document.getElementById('mode-toggle');
@@ -333,14 +325,14 @@ function calculate() {
         // Проверяем валидность прямого ввода РегТерма (без молчаливого отката при NaN)
         if (!Number.isFinite(regtermDirect) || regtermDirect < 0 || regtermDirect > 100) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('regterm_invalid')}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('regterm_invalid')}</p>`;
             return;
         }
         // Если дополнительно введены РегМид/РегЭнд, они также должны быть в диапазоне 0..100
         if ((regmid !== null && (!Number.isFinite(regmid) || regmid < 0 || regmid > 100)) ||
             (regend !== null && (!Number.isFinite(regend) || regend < 0 || regend > 100))) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
             return;
         }
         regterm = regtermDirect;
@@ -349,13 +341,13 @@ function calculate() {
         // Вычисляем РегТерм из РегМида и РегЭнда
         if (regmid === null || regend === null) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].empty)}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].empty)}</p>`;
             return;
         }
 
         if (!Number.isFinite(regmid) || !Number.isFinite(regend) || regmid < 0 || regmid > 100 || regend < 0 || regend > 100) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${pick(commentTexts[mode].invalid)}</p>`;
             return;
         }
 
@@ -365,14 +357,14 @@ function calculate() {
 
     if (finalInput !== '' && (!Number.isFinite(final) || final < 0 || final > 100)) {
         resultDiv.className = 'result danger show';
-        resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('error_invalid')}</p>`;
+        resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('error_invalid')}</p>`;
         return;
     }
 
     // Режим прогноза
     if (finalInput === '') {
-        let predictionHTML = `<h2>🔮 ${pick(commentTexts[mode].prediction)}</h2>`;
-        predictionHTML += `<p style="margin-bottom: 15px;"><strong>${translationHTML('regterm_display', {value: regterm.toFixed(2), source: ''})}${translationHTML(regtermDirect !== null ? 'regterm_direct_input' : 'regterm_calculated')}</strong></p>`;
+        let predictionHTML = `<h2>${pick(commentTexts[mode].prediction)}</h2>`;
+        predictionHTML += `<p><strong>${translationHTML('regterm_display', {value: regterm.toFixed(2), source: ''})} ${translationHTML(regtermDirect !== null ? 'regterm_direct_input' : 'regterm_calculated')}</strong></p>`;
 
         // Проверка критических условий (в т.ч. если regmid/regend заполнены вместе с regtermDirect)
         if (regmid !== null && regmid < 25) {
@@ -433,14 +425,13 @@ function calculate() {
         // Для повышенной стипендии (Total >= 90)
         const minForHighScholarship = calcRequiredFinal(90, regScore);
 
-        resultDiv.className = 'result warning show';
+        resultDiv.className = 'result show';
 
-        predictionHTML += '<div style="margin-top: 15px; padding: 15px; background: #f8f9fa; border-radius: 8px;">';
+        predictionHTML += '<div class="prediction-block">';
 
         // Для прохода
-        predictionHTML += `<p style="margin-bottom: 10px;"><strong>${translationHTML('for_pass')}</strong></p>`;
+        predictionHTML += `<section><h3>${translationHTML('for_pass')}</h3>`;
         if (minForPass <= 100) {
-            const passEmoji = minForPass >= 90 ? '🔥' : minForPass >= 70 ? '🟡' : '🟢';
             let passComment = '';
             if (mode === 'evil') {
                 if (minForPass >= 90) passComment = translationHTML('evil_pass_comment_hard');
@@ -453,17 +444,16 @@ function calculate() {
                 else if (minForPass >= 70) passComment = translationHTML('standard_pass_comment_medium');
                 else passComment = translationHTML('standard_pass_comment_easy');
             }
-            predictionHTML += `<p>${passEmoji} ${translationHTML('minimum_points', {value: String(minForPass)})}${passComment}</p>`;
+            predictionHTML += requiredExamScore(minForPass, passComment);
         } else {
-            predictionHTML += `<p>❌ ${translationHTML('impossible_pass', {value: String(minForPass)})}</p>`;
+            predictionHTML += `<p>${translationHTML('impossible_pass', {value: String(minForPass)})}</p>`;
         }
 
-        predictionHTML += '<hr style="margin: 15px 0; border: none; border-top: 1px solid #ddd;">';
+        predictionHTML += '</section>';
 
         // Для обычной стипендии
-        predictionHTML += `<p style="margin-bottom: 10px;"><strong>${translationHTML('for_regular_scholarship')}</strong></p>`;
+        predictionHTML += `<section><h3>${translationHTML('for_regular_scholarship')}</h3>`;
         if (minForScholarship <= 100) {
-            const schEmoji = minForScholarship >= 95 ? '💎' : minForScholarship >= 80 ? '⭐' : '✨';
             let schComment = '';
             if (mode === 'evil') {
                 if (minForScholarship >= 95) schComment = translationHTML('evil_scholarship_comment_fantasy');
@@ -476,21 +466,20 @@ function calculate() {
                 else if (minForScholarship >= 80) schComment = translationHTML('standard_scholarship_comment_medium');
                 else schComment = translationHTML('standard_scholarship_comment_easy');
             }
-            predictionHTML += `<p>${schEmoji} ${translationHTML('minimum_points', {value: String(Math.max(50, minForScholarship))})}${schComment}</p>`;
+            predictionHTML += requiredExamScore(Math.max(50, minForScholarship), schComment);
         } else {
             const impossibleMsgKey = mode === 'evil'
                 ? 'impossible_scholarship_evil'
                 : 'impossible_scholarship_standard';
             const impossibleMsg = translationHTML(impossibleMsgKey);
-            predictionHTML += `<p>❌ ${impossibleMsg}</p>`;
+            predictionHTML += `<p>${impossibleMsg}</p>`;
         }
 
-        predictionHTML += '<hr style="margin: 15px 0; border: none; border-top: 1px solid #ddd;">';
+        predictionHTML += '</section>';
 
         // Для повышенной стипендии
-        predictionHTML += `<p style="margin-bottom: 10px;"><strong>${translationHTML('for_high_scholarship')}</strong></p>`;
+        predictionHTML += `<section><h3>${translationHTML('for_high_scholarship')}</h3>`;
         if (minForHighScholarship <= 100) {
-            const highSchEmoji = minForHighScholarship >= 95 ? '🚀' : minForHighScholarship >= 85 ? '💎' : '⭐';
             let highSchComment = '';
             if (mode === 'evil') {
                 if (minForHighScholarship >= 95) highSchComment = translationHTML('evil_high_scholarship_comment_fantasy');
@@ -505,15 +494,15 @@ function calculate() {
                 else if (minForHighScholarship >= 85) highSchComment = translationHTML('standard_pass_comment_hard');
                 else highSchComment = translationHTML('high_comment_easy');
             }
-            predictionHTML += `<p>${highSchEmoji} ${translationHTML('minimum_points', {value: String(Math.max(50, minForHighScholarship))})}${highSchComment}</p>`;
+            predictionHTML += requiredExamScore(Math.max(50, minForHighScholarship), highSchComment);
         } else {
             const impossibleHighMsg = mode === 'evil'
                 ? translationHTML('high_impossible_evil')
                 : translationHTML('high_impossible');
-            predictionHTML += `<p>❌ ${impossibleHighMsg}</p>`;
+            predictionHTML += `<p>${impossibleHighMsg}</p>`;
         }
 
-        predictionHTML += '</div>';
+        predictionHTML += `</section></div><p class="scholarship-note">${translationHTML('course_scholarship_note')}</p>`;
 
         if (mode === 'evil') {
             if (regScore <= 50) {
@@ -580,7 +569,7 @@ function calculate() {
         comment = pick(commentTexts[mode].scholarship);
     }
 
-    const detailsText = translationHTML('details_calculation', {regterm: regterm.toFixed(2), total: total.toFixed(2)});
+    const regtermText = translationHTML('regterm_display', {value: regterm.toFixed(2), source: ''});
 
     // Объясняем причину недопуска, чтобы РегТерм не маскировал РегМид/РегЭнд < 25
     let reasonHTML = '';
@@ -596,7 +585,13 @@ function calculate() {
     }
 
     resultDiv.className = `result ${status} show`;
-    resultDiv.innerHTML = message + reasonHTML + `<p>${comment}</p><p class="score">${detailsText}</p>`;
+    resultDiv.innerHTML = message + `
+        <div class="grade-result-score">${total.toFixed(2)} <span>/ 100</span></div>
+        ${reasonHTML}
+        <p>${comment}</p>
+        <p>${regtermText}</p>
+        ${status === 'success' ? `<p class="scholarship-note">${translationHTML('course_scholarship_note')}</p>` : ''}
+    `;
     if (typeof window.trackCalculation === 'function') {
         window.trackCalculation('total');
     }

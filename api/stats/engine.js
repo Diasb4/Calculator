@@ -270,7 +270,8 @@ async function kvCommand(commandArray, timeoutMs = 3000) {
 
 /**
  * Execute several commands in one round trip. Returns one result per command
- * (null for a failed command), or null if the backend is unavailable.
+ * (undefined for a failed command, null for a missing key), or null if the
+ * backend is unavailable.
  */
 async function kvPipeline(commands, timeoutMs = 2500) {
     const backend = getKvBackend();
@@ -286,7 +287,7 @@ async function kvPipeline(commands, timeoutMs = 2500) {
                 Promise.allSettled(commands.map(cmd => client.sendCommand(cmd.map(String)))),
                 timeoutMs
             );
-            return settled.map(r => (r.status === 'fulfilled' ? r.value : null));
+            return settled.map(r => (r.status === 'fulfilled' ? r.value : undefined));
         } catch {
             console.warn(`KV pipeline timed out (${commands.length} commands)`);
             return null;
@@ -315,7 +316,7 @@ async function kvPipeline(commands, timeoutMs = 2500) {
         }
 
         const data = await res.json();
-        return Array.isArray(data) ? data.map(item => item?.result) : null;
+        return Array.isArray(data) ? data.map(item => item?.error ? undefined : item?.result) : null;
     } catch (err) {
         if (err.name === 'TimeoutError' || err.name === 'AbortError' || err.message?.includes('aborted')) {
             return null; // Graceful timeout fallback to memoryStore without polluting logs
@@ -511,14 +512,18 @@ async function recordFinancialEvent(event) {
 }
 
 async function getFinancialSummary(date = getTodayDateStr()) {
-    const financial = memoryStore.financial;
-    const day = financial.days.get(date) || { views: 0, selects: 0, clicks: 0, byPlatform: { web: 0, bot: 0 } };
-    if (!getKvBackend()) return {
-        available: true, date, currency: 'KZT', intentOnly: true,
-        ...financial.totals, today: { ...day, byPlatform: { ...day.byPlatform } },
-        byPlatform: { ...financial.byPlatform },
-        amounts: { selects: { ...financial.amounts.selects }, clicks: { ...financial.amounts.clicks } }
-    };
+    const unavailable = { available: false, date, currency: 'KZT', intentOnly: true };
+    if (!getKvBackend()) {
+        if (getStorageEnvironment() !== 'development') return unavailable;
+        const financial = memoryStore.financial;
+        const day = financial.days.get(date) || { views: 0, selects: 0, clicks: 0, byPlatform: { web: 0, bot: 0 } };
+        return {
+            available: true, date, currency: 'KZT', intentOnly: true,
+            ...financial.totals, today: { ...day, byPlatform: { ...day.byPlatform } },
+            byPlatform: { ...financial.byPlatform },
+            amounts: { selects: { ...financial.amounts.selects }, clicks: { ...financial.amounts.clicks } }
+        };
+    }
     const keys = [
         ...['views', 'selects', 'clicks'].map(bucket => `gm:fin:${bucket}:total`),
         ...['views', 'selects', 'clicks'].map(bucket => `gm:fin:${bucket}:${date}`),
@@ -529,7 +534,7 @@ async function getFinancialSummary(date = getTodayDateStr()) {
     const results = await kvPipeline(keys.map(key => ['GET', key]), 3000);
     if (!Array.isArray(results) || results.length !== keys.length || results.some(value =>
         value !== null && ((typeof value !== 'string' && typeof value !== 'number') || !/^(0|[1-9][0-9]*)$/.test(String(value)) || !Number.isSafeInteger(Number(value)))
-    )) return { available: false, date, currency: 'KZT', intentOnly: true };
+    )) return unavailable;
     const count = index => parseInt(results[index], 10) || 0;
     return {
         available: true, date, currency: 'KZT', intentOnly: true,
@@ -891,7 +896,7 @@ async function formatStatsTelegram() {
           `• Просмотры: <code>${fin.views}</code> (сегодня ${fin.today.views})\n` +
           `• Выбор суммы: <code>${fin.selects}</code> (сегодня ${fin.today.selects})\n` +
           `• Переходы в Kaspi: <code>${fin.clicks}</code> (сегодня ${fin.today.clicks})\n\n`
-        : `☕ <b>Аналитика поддержки:</b> временно недоступна\n\n`;
+        : `☕ <b>Аналитика поддержки:</b> Данные временно недоступны\n\n`;
 
     return `📊 <b>Статистика использования GradeMaster:</b>\n\n` +
         `👥 <b>Уникальные пользователи:</b>\n` +

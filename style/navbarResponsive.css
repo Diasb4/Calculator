@@ -1,92 +1,37 @@
-/* style/navbarResponsive.css - Shared responsive tweaks for the fixed top navbar */
-
-select#language-toggle {
-    font-family: var(--font-sans, inherit);
-    cursor: pointer;
+#language-toggle {
     min-width: 96px;
     width: auto;
-    text-overflow: clip;
-    color-scheme: light;
+    min-height: 36px;
+    cursor: pointer;
 }
 
-.dark-mode select#language-toggle,
-body.dark-mode select#language-toggle {
-    color-scheme: dark;
-}
-
-select#language-toggle:focus-visible {
-    outline: 2px solid var(--border-focus, #2563eb);
-    outline-offset: 2px;
-}
-
-@media (max-width: 768px) {
-    /* Keep navbar buttons compact on tablets and mobile */
+@media (max-width: 760px) {
     nav.navbar {
-        padding: 10px 14px;
-    }
-
-    nav.navbar .nav-button {
-        padding: 6px 12px !important;
-        font-size: 13px !important;
-        line-height: 1.15;
-        flex: 0 0 auto;
-        white-space: nowrap;
-    }
-
-    nav.navbar button.nav-button {
-        min-height: unset !important;
+        margin-bottom: 24px;
+        padding-block: 8px;
+        gap: 8px;
     }
 }
 
-@media (max-width: 480px) {
-    nav.navbar {
-        padding: 8px 10px;
-        flex-wrap: nowrap;
-        gap: 6px;
-        align-items: center;
-        background: var(--nav-bg, rgba(255, 255, 255, 0.9));
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border-bottom: 1px solid var(--nav-border, rgba(15, 23, 42, 0.08));
-    }
-
-    nav.navbar > a.nav-button {
-        max-width: 44vw;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
+@media (max-width: 540px) {
+    nav.navbar,
     nav.navbar .nav-buttons {
-        flex: 1 1 auto;
-        display: flex;
-        flex-direction: row;
-        flex-wrap: nowrap;
-        justify-content: flex-end;
-        align-items: center;
-        gap: 6px;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-        padding-bottom: 1px;
-    }
-
-    nav.navbar .nav-buttons::-webkit-scrollbar {
-        display: none;
+        flex-wrap: wrap;
+        gap: 4px;
     }
 
     nav.navbar .nav-button {
-        padding: 5px 9px !important;
-        font-size: 12px !important;
+        min-height: 44px;
+        padding: 4px 8px;
+        font-size: 13px;
     }
 
-    /* Keep language and theme buttons neatly aligned and compact */
-    #language-toggle,
-    #theme-toggle {
-        width: 88px;
-        justify-content: center;
-        text-align: center;
-        overflow: hidden;
-        text-overflow: ellipsis;
+    nav.navbar select.nav-button {
+        padding: 4px 32px 4px 10px;
+        background-position: right 10px center;
+    }
+
+    #language-toggle {
+        min-width: 0;
     }
 }

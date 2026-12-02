@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Калькулятор Целевого GPA</title>
+    <meta name="theme-color" content="#f8f8f6">
+    <link rel="manifest" href="../manifest.json">
+    <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="../icons/icon-192.svg">
+    <link rel="stylesheet" href="../style/style.css">
+    <link rel="stylesheet" href="../style/styleForAtt.css">
+    <link rel="stylesheet" href="../style/navbarResponsive.css">
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
+    <script src="../js/ga-init.js"></script>
+</head>
+
+<body>
+    <nav class="navbar">
+        <a href="../index.html" class="nav-button" data-translate="nav_home">← Home</a>
+        <div class="nav-buttons">
+            <select id="language-toggle" class="nav-button" aria-label="Язык">
+                <option value="ru" lang="ru">Русский</option>
+                <option value="kk" lang="kk">Қазақша</option>
+                <option value="en" lang="en">English</option>
+            </select>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h1 data-translate="option_target_title">Калькулятор Целевого GPA</h1>
+
+        <p class="description" data-translate="target_description">
+            Узнайте, какой средний GPA нужен за оставшиеся кредиты, чтобы достичь желаемого кумулятивного GPA.
+        </p>
+
+        <div class="target-form-grid">
+            <div class="input-group">
+                <label for="currentGpa" data-translate="target_current_gpa_label">Текущий Cumulative GPA (0.00–4.00):</label>
+                <input type="number" id="currentGpa" inputmode="decimal" required min="0" max="4" step="0.01" aria-invalid="false" data-translate="target_current_gpa_placeholder" data-translate-type="placeholder" placeholder="Например: 2.75">
+            </div>
+
+            <div class="input-group">
+                <label for="currentCredits" data-translate="target_current_credits_label">Уже набранные кредиты:</label>
+                <input type="number" id="currentCredits" inputmode="decimal" required min="0" max="500" step="0.5" aria-invalid="false" data-translate="target_current_credits_placeholder" data-translate-type="placeholder" placeholder="Например: 90">
+            </div>
+
+            <div class="input-group">
+                <label for="futureCredits" data-translate="target_future_credits_label">Оставшиеся кредиты:</label>
+                <input type="number" id="futureCredits" inputmode="decimal" required min="0.5" max="500" step="0.5" aria-invalid="false" data-translate="target_future_credits_placeholder" data-translate-type="placeholder" placeholder="Например: 30">
+            </div>
+
+            <div class="input-group">
+                <label for="targetGpa" data-translate="target_goal_gpa_label">Желаемый Cumulative GPA (0.00–4.00):</label>
+                <input type="number" id="targetGpa" inputmode="decimal" required min="0" max="4" step="0.01" aria-invalid="false" data-translate="target_goal_gpa_placeholder" data-translate-type="placeholder" placeholder="Например: 3.00">
+            </div>
+        </div>
+
+        <div class="quick-chips" role="group" aria-label="Target GPA presets">
+            <button type="button" class="quick-chip" data-target-preset="2.67">2.67 (B−)</button>
+            <button type="button" class="quick-chip" data-target-preset="3.00">3.00 (B)</button>
+            <button type="button" class="quick-chip" data-target-preset="3.33">3.33 (B+)</button>
+            <button type="button" class="quick-chip" data-target-preset="3.67">3.67 (A−)</button>
+            <button type="button" class="quick-chip" data-target-preset="4.00">4.00 (A)</button>
+        </div>
+
+        <button id="calculate-target" data-translate="calculate_btn">Рассчитать</button>
+
+        <div id="result" role="status" aria-live="polite" class="result"></div>
+    </div>
+
+    <footer>
+        <span data-translate="footer_copyright">&copy; 2024–2035 Not_404. If you encounter a bug, contact me via Telegram</span>
+        <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
+    </footer>
+
+    <script src="../js/language.js"></script>
+    <script src="../js/localization.js"></script>
+    <script src="../js/target.js"></script>
+    <script src="../js/analytics.js"></script>
+    <div class="site-support-link"><a href="/main/Support.html" data-translate="nav_support">Поддержать проект</a></div>
+</body>
+
+</html>
+

@@ -1,7 +1,7 @@
 // Service Worker для GradeMaster PWA
 // Обеспечивает кэширование статических ресурсов и работу в автономном режиме (Offline)
 
-const CACHE_NAME = 'grademaster-v6';
+const CACHE_NAME = 'grademaster-v9';
 
 const STATIC_ASSETS = [
     './',
@@ -25,7 +25,6 @@ const STATIC_ASSETS = [
     './js/ga-init.js',
     './js/navigation.js',
     './js/redirect-cumulative.js',
-    './js/main.js',
     './js/total.js',
     './js/gpa.js',
     './js/cumulative.js',
@@ -33,12 +32,16 @@ const STATIC_ASSETS = [
     './js/template.js',
     './js/feedback.js',
     './js/tracker.js',
+    './js/converter.js',
+    './js/target.js',
     './js/support.js',
     './main/Support.html',
     './main/TotalCalculator.html',
     './main/CalculatorGPA.html',
     './main/CumulativeGPA.html',
     './main/AttendanceCalculator.html',
+    './main/GradeConverter.html',
+    './main/TargetGPA.html',
     './main/templated_calculator.html',
     './main/ScholarshipTracker.html',
     './main/Feedback.html'
@@ -57,7 +60,7 @@ self.addEventListener('activate', (event) => {
         caches.keys().then((cacheNames) => {
             return Promise.all(
                 cacheNames.map((cacheName) => {
-                    if (cacheName !== CACHE_NAME) {
+                    if (cacheName.startsWith('grademaster-') && cacheName !== CACHE_NAME) {
                         return caches.delete(cacheName);
                     }
                 })

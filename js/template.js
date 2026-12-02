@@ -345,6 +345,7 @@ function calculateAll(options = {}) {
 
     // Проверка оценок компонентов на диапазон 0..100 и корректность числа
     let hasGradeError = false;
+    let hasGrade = false;
     PRESET_SECTIONS.forEach(config => {
         const section = document.getElementById(config.listId);
         if (!section) return;
@@ -354,6 +355,7 @@ function calculateAll(options = {}) {
                 gradeInput.style.borderColor = '';
                 return;
             }
+            hasGrade = true;
             const grade = Number(raw);
             if (!Number.isFinite(grade) || grade < 0 || grade > 100) {
                 gradeInput.style.borderColor = '#dc3545';
@@ -369,7 +371,7 @@ function calculateAll(options = {}) {
         const resultDiv = document.getElementById('result');
         if (resultDiv) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('error_invalid')}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('error_invalid')}</p>`;
         }
         return;
     }
@@ -389,7 +391,13 @@ function calculateAll(options = {}) {
     document.getElementById('overallTotal').innerHTML = `${translationHTML('template_overall_result')} ${overallTotal.toFixed(2)}`;
 
     // Показ результата с оценкой
-    showResult(overallTotal);
+    if (hasGrade) {
+        showResult(overallTotal);
+    } else {
+        const resultDiv = document.getElementById('result');
+        resultDiv.className = 'result';
+        resultDiv.textContent = '';
+    }
     if (isTrackable) {
         trackTargetCalculation(shouldDebounce);
     }
@@ -432,19 +440,19 @@ function showResult(totalScore) {
 
     if (totalScore >= 90) {
         status = 'success';
-        message = `✅ ${translationHTML('template_excellent')}`;
+        message = `${translationHTML('template_excellent')}`;
         comment = translationHTML('template_excellent_comment');
     } else if (totalScore >= 70) {
         status = 'success';
-        message = `✅ ${translationHTML('template_good')}`;
+        message = `${translationHTML('template_good')}`;
         comment = translationHTML('template_good_comment');
     } else if (totalScore >= 50) {
         status = 'warning';
-        message = `⚠️ ${translationHTML('template_satisfactory')}`;
+        message = `${translationHTML('template_satisfactory')}`;
         comment = translationHTML('template_satisfactory_comment');
     } else {
         status = 'danger';
-        message = `❌ ${translationHTML('template_unsatisfactory')}`;
+        message = `${translationHTML('template_unsatisfactory')}`;
         comment = translationHTML('template_unsatisfactory_comment');
     }
 

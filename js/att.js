@@ -23,13 +23,13 @@ function calculateAttendance() {
     // Проверяем корректность введенных данных
     if (lessonsInput.value.trim() === '') {
         resultDiv.className = 'result danger show';
-        resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('att_please_enter')}</p>`;
+        resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('att_please_enter')}</p>`;
         return;
     }
 
     if (!Number.isInteger(lessonsPerWeek) || lessonsPerWeek < 1 || lessonsPerWeek > 20) {
         resultDiv.className = 'result danger show';
-        resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('att_range_error')}</p>`;
+        resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('att_range_error')}</p>`;
         return;
     }
 
@@ -39,7 +39,7 @@ function calculateAttendance() {
         const parsedMissed = Number(missedInput.value);
         if (!Number.isInteger(parsedMissed) || parsedMissed < 0 || parsedMissed > 200) {
             resultDiv.className = 'result danger show';
-            resultDiv.innerHTML = `<h2>❌ ${translationHTML('att_error')}</h2><p>${translationHTML('att_range_error')}</p>`;
+            resultDiv.innerHTML = `<h2>${translationHTML('att_error')}</h2><p>${translationHTML('att_range_error')}</p>`;
             return;
         }
         alreadyMissed = parsedMissed;
@@ -88,7 +88,7 @@ function calculateAttendance() {
             <div class="att-zone att-zone-safe" style="width: 37.5%;" title="${escapeHTML(getTranslation('att_scale_safe'))}"></div>
             <div class="att-zone att-zone-warning" style="width: 37.5%;" title="${escapeHTML(getTranslation('att_scale_warning'))}"></div>
             <div class="att-zone att-zone-danger" style="width: 25%;" title="${escapeHTML(getTranslation('att_scale_danger'))}"></div>
-            ${hasMissedInput ? `<div class="att-current-marker" style="left: ${markerPos}%;" title="${alreadyMissed} / ${totalLessons}">📍</div>` : ''}
+            ${hasMissedInput ? `<div class="att-current-marker" style="left: ${markerPos}%;" title="${alreadyMissed} / ${totalLessons}"></div>` : ''}
         </div>
         <div class="att-scale-labels">
             <span>0%</span>

@@ -52,7 +52,7 @@ document.getElementById('calculate-cumulative').addEventListener('click', functi
 
     // Формируем таблицу с data-translate атрибутами
     let resultsHTML = `
-        <h2 data-translate="cumulative_results">📋 Результаты расчета</h2>
+        <h2 data-translate="cumulative_results">Результаты расчета</h2>
         <table class="subjects-table">
             <thead>
                 <tr>

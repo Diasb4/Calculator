@@ -1,5 +1,0 @@
-# Reviewed false positives: translation keys and a synthetic session parsing fixture.
-# The historical Telegram credential is deliberately NOT baselined.
-8631dce08ad7256285d5122a61a53fdf0e122b6b:calculators/total_score.py:generic-api-key:28
-8243329722eef7203ad621aab74a034fb84bfa5d:calculators.py:generic-api-key:103
-5f2e87bafce9d5276783481a17f44dd22c88dee5:tests/project.test.cjs:generic-api-key:3020

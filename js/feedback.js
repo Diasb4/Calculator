@@ -4,7 +4,6 @@ const FEEDBACK_LIMITS = { userName: 100, message: 3000, contact: 200 };
 const COOLDOWN_MS = 5 * 60 * 1000; // 5 минут между отправками
 
 // Эмодзи и тексты для типов обращений
-const typeEmojis = { suggestion: '💡', bug: '🐛', feature: '🚀', other: '📝' };
 
 let lastDraft = null;
 
@@ -95,7 +94,7 @@ document.getElementById('feedbackForm').addEventListener('submit', async functio
         if (typeof translateElement === 'function') {
             translateElement(submitBtn);
         } else {
-            submitBtn.textContent = '📨 Отправить сообщение';
+            submitBtn.textContent = 'Отправить сообщение';
         }
     }
 });

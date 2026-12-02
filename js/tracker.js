@@ -475,7 +475,7 @@ if (typeof window !== 'undefined') {
             const shareUrl = `${window.location.origin}${window.location.pathname}?tracker=${encoded}`;
 
             navigator.clipboard.writeText(shareUrl).then(() => {
-                showToast('🔗 Ссылка скопирована в буфер обмена!');
+                showToast(getTranslation('tracker_link_copied'));
             }).catch(() => {
                 prompt('Скопируйте ссылку:', shareUrl);
             });
@@ -497,6 +497,123 @@ if (typeof window !== 'undefined') {
         setTimeout(() => toast.classList.remove('show'), 3000);
     }
 
+    function renderMetrics(evalResult) {
+        let footerHTML = '';
+        if (evalResult.invalidRange) {
+            footerHTML = `
+                <div class="subject-metrics-footer">
+                    <div><span class="metric-pill pill-blocked">✕ ${escapeHTML(getTranslation('error_invalid'))}</span></div>
+                </div>
+            `;
+        } else if (evalResult.valid) {
+            const regtermStr = evalResult.regterm.toFixed(1);
+            const admittedBadge = evalResult.isAdmitted
+                ? `<span class="metric-pill pill-admitted">✓ ${getTranslation('tracker_status_admitted')} (${regtermStr})</span>`
+                : `<span class="metric-pill pill-blocked">✕ ${getTranslation('tracker_status_blocked')}: ${evalResult.blockedReason}</span>`;
+
+            let target70HTML = '';
+            if (!evalResult.isAdmitted) {
+                target70HTML = `<span class="metric-target-70 target-impossible">70+: <strong>✕</strong></span>`;
+            } else if (evalResult.hasFinal) {
+                const totalStr = evalResult.total.toFixed(1);
+                const passedExam = evalResult.final >= 50;
+                const is70 = passedExam && evalResult.total >= 70;
+                const icon = is70 ? '✓' : '✕';
+                const statusCls = is70 ? 'target-easy' : (passedExam ? 'target-hard' : 'target-impossible');
+                target70HTML = `<span class="metric-target-70 ${statusCls}">${escapeHTML(getTranslation('tracker_final_score'))}: <strong>${totalStr} / 100</strong> ${icon}${!passedExam ? ' (FX)' : ''}</span>`;
+            } else {
+                const need70 = evalResult.need70;
+                const styleClass = need70 > 100 ? 'target-impossible' : need70 <= 60 ? 'target-easy' : need70 <= 80 ? '' : 'target-hard';
+                const displayVal = need70 > 100 ? '>100' : `${need70}`;
+                target70HTML = `<span class="metric-target-70 ${styleClass}">${getTranslation('tracker_need_for_70')}: <strong>${displayVal}</strong></span>`;
+            }
+
+            let target90HTML = '';
+            if (!evalResult.isAdmitted || evalResult.hasFinal) {
+                target90HTML = '';
+            } else {
+                const need90 = evalResult.need90;
+                const displayVal90 = need90 > 100 ? '>100' : `${need90}`;
+                target90HTML = `<span class="metric-target-70">${getTranslation('tracker_need_for_90')}: <strong>${displayVal90}</strong></span>`;
+            }
+
+            footerHTML = `
+                <div class="subject-metrics-footer">
+                    <div>${admittedBadge}</div>
+                    <div class="subject-targets">
+                        ${target70HTML}
+                        ${target90HTML}
+                    </div>
+                </div>
+            `;
+        }
+
+        return footerHTML;
+    }
+
+    function renderForecast() {
+        const odds = calculateOverallScholarshipOdds(subjectsState);
+        const total = subjectsState.length;
+        const hasForecast = total > 0 && odds.subjectsCount === total;
+        const verdict = odds.verdictKey === 'tracker_verdict_lost' && odds.results.every(course => course.prob70 > 0)
+            ? 'tracker_verdict_warning'
+            : odds.verdictKey;
+
+        // Update Dashboard Summary
+        const coverage = document.getElementById('trackerCoverage');
+        const verdictBox = document.getElementById('verdictBox');
+        const bottleneckBox = document.getElementById('bottleneckBox');
+
+        if (coverage) {
+            const text = getTranslation('tracker_coverage', { ready: odds.subjectsCount, total });
+            if (coverage.textContent !== text) coverage.textContent = text;
+        }
+
+        for (const [threshold, percent] of [[70, odds.prob70Percent], [90, odds.prob90Percent]]) {
+            const fill = document.getElementById(`gauge${threshold}Fill`);
+            const value = document.getElementById(`gauge${threshold}Value`);
+            const belowOnePercent = percent === 0 && odds.results.every(course => course[`prob${threshold}`] > 0);
+            if (fill) fill.style.width = hasForecast ? `${percent}%` : '0%';
+            if (value) {
+                value.textContent = hasForecast ? (belowOnePercent ? '<1%' : `${percent}%`) : '—';
+                value.classList.toggle('is-pending', !hasForecast);
+            }
+        }
+
+        if (verdictBox) {
+            const stateByVerdict = {
+                tracker_verdict_high: 'verdict-success',
+                tracker_verdict_good: 'verdict-success',
+                tracker_verdict_warning: 'verdict-warning',
+                tracker_verdict_lost: 'verdict-danger'
+            };
+            const text = getTranslation(hasForecast ? verdict : 'tracker_enter_grades');
+            if (verdictBox.textContent !== text) verdictBox.textContent = text;
+            verdictBox.className = hasForecast ? `verdict-box ${stateByVerdict[verdict]}` : 'verdict-box';
+        }
+
+        if (bottleneckBox) {
+            if (hasForecast && odds.bottleneck?.valid) {
+                const course = odds.bottleneck;
+                const name = course.name || getTranslation('subject');
+                let summary;
+                if (!course.isAdmitted) {
+                    summary = getTranslation('tracker_bottleneck_blocked', { name, reason: course.blockedReason });
+                } else if (course.need70 > 100) {
+                    summary = getTranslation('tracker_bottleneck_unreachable', { name });
+                } else {
+                    summary = getTranslation('tracker_bottleneck_needed', { name, score: course.need70, odds: Math.round(course.prob70 * 100) });
+                }
+                bottleneckBox.textContent = summary;
+                bottleneckBox.style.display = 'flex';
+            } else {
+                bottleneckBox.style.display = 'none';
+            }
+        }
+
+        return odds.results;
+    }
+
     function render() {
         const listContainer = document.getElementById('subjectsList');
         if (!listContainer) return;
@@ -510,109 +627,13 @@ if (typeof window !== 'undefined') {
             listContainer.appendChild(empty);
         }
 
-        const odds = calculateOverallScholarshipOdds(subjectsState);
-
-        // Update Dashboard Summary
-        const gauge70Fill = document.getElementById('gauge70Fill');
-        const gauge70Value = document.getElementById('gauge70Value');
-        const gauge90Fill = document.getElementById('gauge90Fill');
-        const gauge90Value = document.getElementById('gauge90Value');
-        const verdictBox = document.getElementById('verdictBox');
-        const bottleneckBox = document.getElementById('bottleneckBox');
-
-        if (gauge70Fill && gauge70Value) {
-            gauge70Fill.style.width = `${odds.prob70Percent}%`;
-            gauge70Value.textContent = `${odds.prob70Percent}%`;
-            gauge70Value.className = 'gauge-percentage ' + (odds.prob70Percent >= 75 ? 'chance-high' : odds.prob70Percent >= 45 ? 'chance-medium' : 'chance-low');
-            gauge70Fill.className = 'gauge-bar-fill ' + (odds.prob70Percent >= 75 ? 'fill-high' : odds.prob70Percent >= 45 ? 'fill-medium' : 'fill-low');
-        }
-
-        if (gauge90Fill && gauge90Value) {
-            gauge90Fill.style.width = `${odds.prob90Percent}%`;
-            gauge90Value.textContent = `${odds.prob90Percent}%`;
-            gauge90Value.className = 'gauge-percentage ' + (odds.prob90Percent >= 75 ? 'chance-high' : odds.prob90Percent >= 45 ? 'chance-medium' : 'chance-low');
-            gauge90Fill.className = 'gauge-bar-fill ' + (odds.prob90Percent >= 75 ? 'fill-high' : odds.prob90Percent >= 45 ? 'fill-medium' : 'fill-low');
-        }
-
-        if (verdictBox) {
-            verdictBox.textContent = getTranslation(odds.verdictKey);
-            verdictBox.className = 'verdict-box ' + (
-                odds.prob70Percent >= 80 ? 'verdict-success' :
-                odds.prob70Percent >= 45 ? 'verdict-warning' :
-                'verdict-danger'
-            );
-        }
-
-        if (bottleneckBox) {
-            if (odds.bottleneck && odds.bottleneck.valid) {
-                const bName = odds.bottleneck.name || getTranslation('subject');
-                if (odds.bottleneck.isAdmitted) {
-                    const targetText = odds.bottleneck.need70 > 100 ? '>100 (❌)' : `${odds.bottleneck.need70}`;
-                    bottleneckBox.innerHTML = `<span>⚠️ ${getTranslation('tracker_bottleneck_label')}</span> <strong>${escapeHTML(bName)}</strong> — нужно <b>${targetText}</b> на экзамене (шанс: ${Math.round(odds.bottleneck.prob70 * 100)}%)`;
-                } else {
-                    bottleneckBox.innerHTML = `<span>⚠️ ${getTranslation('tracker_bottleneck_label')}</span> <strong>${escapeHTML(bName)}</strong> — 🚫 <b>Недопуск (${escapeHTML(odds.bottleneck.blockedReason)})</b>`;
-                }
-                bottleneckBox.style.display = 'flex';
-            } else {
-                bottleneckBox.style.display = 'none';
-            }
-        }
+        const results = renderForecast();
 
         // Render Cards
         subjectsState.forEach((sub, index) => {
-            const evalResult = odds.results[index] || evaluateSubject(sub);
+            const evalResult = results[index] || evaluateSubject(sub);
             const card = document.createElement('div');
             card.className = 'subject-card';
-
-            let footerHTML = '';
-            if (evalResult.invalidRange) {
-                footerHTML = `
-                    <div class="subject-metrics-footer">
-                        <div><span class="metric-pill pill-blocked">✕ ${escapeHTML(getTranslation('error_invalid'))}</span></div>
-                    </div>
-                `;
-            } else if (evalResult.valid) {
-                const regtermStr = evalResult.regterm.toFixed(1);
-                const admittedBadge = evalResult.isAdmitted
-                    ? `<span class="metric-pill pill-admitted">✓ ${getTranslation('tracker_status_admitted')} (${regtermStr})</span>`
-                    : `<span class="metric-pill pill-blocked">✕ ${getTranslation('tracker_status_blocked')}: ${evalResult.blockedReason}</span>`;
-
-                let target70HTML = '';
-                if (!evalResult.isAdmitted) {
-                    target70HTML = `<span class="metric-target-70 target-impossible">70+: <strong>✕</strong></span>`;
-                } else if (evalResult.hasFinal) {
-                    const totalStr = evalResult.total.toFixed(1);
-                    const passedExam = evalResult.final >= 50;
-                    const is70 = passedExam && evalResult.total >= 70;
-                    const icon = is70 ? '✓' : '✕';
-                    const statusCls = is70 ? 'target-easy' : (passedExam ? 'target-hard' : 'target-impossible');
-                    target70HTML = `<span class="metric-target-70 ${statusCls}">Итоговый балл: <strong>${totalStr}</strong> ${icon}${!passedExam ? ' (FX)' : ''}</span>`;
-                } else {
-                    const need70 = evalResult.need70;
-                    const styleClass = need70 > 100 ? 'target-impossible' : need70 <= 60 ? 'target-easy' : need70 <= 80 ? '' : 'target-hard';
-                    const displayVal = need70 > 100 ? '>100' : `${need70}`;
-                    target70HTML = `<span class="metric-target-70 ${styleClass}">${getTranslation('tracker_need_for_70')}: <strong>${displayVal}</strong></span>`;
-                }
-
-                let target90HTML = '';
-                if (!evalResult.isAdmitted || evalResult.hasFinal) {
-                    target90HTML = '';
-                } else {
-                    const need90 = evalResult.need90;
-                    const displayVal90 = need90 > 100 ? '>100' : `${need90}`;
-                    target90HTML = `<span class="metric-target-70">${getTranslation('tracker_need_for_90')}: <strong>${displayVal90}</strong></span>`;
-                }
-
-                footerHTML = `
-                    <div class="subject-metrics-footer">
-                        <div>${admittedBadge}</div>
-                        <div style="display: flex; gap: 14px; flex-wrap: wrap;">
-                            ${target70HTML}
-                            ${target90HTML}
-                        </div>
-                    </div>
-                `;
-            }
 
             const rmBad = parseScoreField(sub.regmid).invalid;
             const reBad = parseScoreField(sub.regend).invalid;
@@ -625,19 +646,19 @@ if (typeof window !== 'undefined') {
                 </div>
                 <div class="subject-inputs-grid">
                     <div class="field-group">
-                        <label>${getTranslation('tracker_regmid')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-regmid" placeholder="0-100" value="${escapeHTML(sub.regmid !== '' ? sub.regmid : '')}"${rmBad ? ' style="border-color: #dc3545;"' : ''}>
+                        <label for="tracker-regmid-${index}">${getTranslation('tracker_regmid')}</label>
+                        <input type="number" min="0" max="100" id="tracker-regmid-${index}" class="field-input input-regmid" placeholder="0–100" aria-invalid="${rmBad}" value="${escapeHTML(sub.regmid !== '' ? sub.regmid : '')}">
                     </div>
                     <div class="field-group">
-                        <label>${getTranslation('tracker_regend')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-regend" placeholder="0-100" value="${escapeHTML(sub.regend !== '' ? sub.regend : '')}"${reBad ? ' style="border-color: #dc3545;"' : ''}>
+                        <label for="tracker-regend-${index}">${getTranslation('tracker_regend')}</label>
+                        <input type="number" min="0" max="100" id="tracker-regend-${index}" class="field-input input-regend" placeholder="0–100" aria-invalid="${reBad}" value="${escapeHTML(sub.regend !== '' ? sub.regend : '')}">
                     </div>
                     <div class="field-group">
-                        <label>${getTranslation('tracker_final_optional')}</label>
-                        <input type="number" min="0" max="100" class="field-input input-final" placeholder="0-100" value="${escapeHTML(sub.final !== '' ? sub.final : '')}"${fnBad ? ' style="border-color: #dc3545;"' : ''}>
+                        <label for="tracker-final-${index}">${getTranslation('tracker_final_optional')}</label>
+                        <input type="number" min="0" max="100" id="tracker-final-${index}" class="field-input input-final" placeholder="0–100" aria-invalid="${fnBad}" value="${escapeHTML(sub.final !== '' ? sub.final : '')}">
                     </div>
                 </div>
-                ${footerHTML}
+                <div class="subject-metrics">${renderMetrics(evalResult)}</div>
             `;
 
             // Event bindings
@@ -657,7 +678,11 @@ if (typeof window !== 'undefined') {
                 sub.regend = reInput.value.trim();
                 sub.final = finalInput.value.trim();
                 saveState();
-                render();
+                for (const input of [rmInput, reInput, finalInput]) {
+                    input.setAttribute('aria-invalid', String(parseScoreField(input.value).invalid));
+                }
+                const result = renderForecast()[index] || evaluateSubject(sub);
+                card.querySelector('.subject-metrics').innerHTML = renderMetrics(result);
                 scheduleTrackerCalculationTelemetry();
             };
 
@@ -676,6 +701,21 @@ if (typeof window !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
         loadState();
         render();
+
+        const compact = document.getElementById('trackerCompact');
+        const list = document.getElementById('subjectsList');
+        const setCompact = enabled => {
+            list.classList.toggle('is-compact', enabled);
+            compact.setAttribute('aria-pressed', String(enabled));
+        };
+        if (compact && list) {
+            setCompact(readPreference('trackerCompact') === 'true');
+            compact.addEventListener('click', () => {
+                const enabled = compact.getAttribute('aria-pressed') !== 'true';
+                setCompact(enabled);
+                savePreference('trackerCompact', String(enabled));
+            });
+        }
 
         document.getElementById('btnAddSubject')?.addEventListener('click', () => addSubject());
         document.getElementById('btnDefaultSubjects')?.addEventListener('click', () => {
@@ -705,6 +745,7 @@ if (typeof window !== 'undefined') {
 
         const closeImport = () => {
             importModal?.classList.remove('show');
+            openImportBtn?.focus();
         };
 
         closeImportBtn?.addEventListener('click', closeImport);

@@ -62,7 +62,6 @@ function applyTranslations() {
     updateHtmlLang();
     updatePageTitle();
     if (typeof updateModeDisplay === 'function') updateModeDisplay();
-    if (typeof updateBodyPaddingForNavbar === 'function') updateBodyPaddingForNavbar();
     try { window.dispatchEvent(new CustomEvent('languageChanged')); } catch { /* Ignore */ }
 }
 
@@ -90,6 +89,7 @@ function updatePageTitle() {
         'cumulativegpa.html': 'page_title_cumulative', 'manytrimcalc.html': 'page_title_cumulative',
         'attendancecalculator.html': 'page_title_attendance', 'feedback.html': 'page_title_feedback',
         'templated_calculator.html': 'page_title_template', 'scholarshiptracker.html': 'tracker_title',
+        'gradeconverter.html': 'option_converter_title', 'targetgpa.html': 'option_target_title',
         'support': 'support_page_title', 'support.html': 'support_page_title',
         '': window.location.pathname.startsWith('/support') ? 'support_page_title' : 'main_title'
     };
@@ -97,10 +97,12 @@ function updatePageTitle() {
 }
 
 function updateThemeButton() {
+    const dark = document.body.classList.contains('dark-mode');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#191b19' : '#f8f8f6');
     const button = document.getElementById('theme-toggle');
     if (button) {
-        button.textContent = `${document.body.classList.contains('dark-mode') ? '☀️' : '🌙'} ${getTranslation('theme_label')}`;
-        button.setAttribute('aria-pressed', String(document.body.classList.contains('dark-mode')));
+        button.textContent = getTranslation(dark ? 'theme_dark' : 'theme_light');
+        button.setAttribute('aria-pressed', String(dark));
     }
 }
 
@@ -116,17 +118,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initEasterEggEngine();
 });
 
-// PWA Service Worker Registration & Cache Invalidation
+// PWA service worker registration
 if (typeof window !== 'undefined') {
-    if ('caches' in window) {
-        caches.keys().then(names => {
-            names.forEach(name => {
-                if (name !== 'grademaster-v6') {
-                    caches.delete(name);
-                }
-            });
-        }).catch(() => {});
-    }
     if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
         window.addEventListener('load', () => {
             const swPath = '/sw.js';
@@ -147,35 +140,28 @@ function showSpecialToast(message) {
 
     const toast = document.createElement('div');
     toast.id = 'gm-glass-toast';
-    toast.innerHTML = `
-        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 4px;">
-            GradeMaster Insight
-        </div>
-        <div style="font-size: 13px; line-height: 1.45; color: #f8fafc;">
-            ${escapeHTML(message)}
-        </div>
-    `;
+    toast.setAttribute('role', 'status');
+    toast.textContent = message;
     toast.style.cssText = `
         position: fixed;
         bottom: 24px;
         right: 24px;
-        background: rgba(15, 23, 42, 0.94);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: #f8fafc;
-        padding: 14px 20px;
-        border-radius: 14px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-default);
+        color: var(--text-main);
+        font-size: 14px;
+        padding: 16px 20px;
+        border-radius: var(--radius-lg);
         z-index: 100000;
-        box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.6);
-        animation: gmToastSlideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
-        max-width: 340px;
+        box-shadow: var(--shadow-dropdown);
+        animation: gmToastSlideIn var(--transition-normal);
+        max-width: min(340px, calc(100% - 48px));
         pointer-events: auto;
         cursor: pointer;
     `;
 
     toast.onclick = () => {
-        toast.style.animation = 'gmToastSlideOut 0.25s ease forwards';
+        toast.style.animation = 'gmToastSlideOut var(--transition-normal) forwards';
         setTimeout(() => toast.remove(), 250);
     };
 
@@ -183,7 +169,7 @@ function showSpecialToast(message) {
 
     setTimeout(() => {
         if (toast.parentNode) {
-            toast.style.animation = 'gmToastSlideOut 0.25s ease forwards';
+            toast.style.animation = 'gmToastSlideOut var(--transition-normal) forwards';
             setTimeout(() => toast.remove(), 250);
         }
     }, 5500);
@@ -210,101 +196,34 @@ function initEasterEggEngine() {
     const styleEl = document.createElement('style');
     styleEl.textContent = `
         @keyframes gmToastSlideIn {
-            from { transform: translateY(20px) scale(0.95); opacity: 0; }
-            to { transform: translateY(0) scale(1); opacity: 1; }
+            from { transform: translateY(4px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
         }
         @keyframes gmToastSlideOut {
-            from { transform: translateY(0) scale(1); opacity: 1; }
-            to { transform: translateY(15px) scale(0.95); opacity: 0; }
+            from { transform: translateY(0); opacity: 1; }
+            to { transform: translateY(4px); opacity: 0; }
         }
         .gm-modal-overlay {
             position: fixed; inset: 0; background: rgba(9, 13, 22, 0.7);
-            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
             display: flex; align-items: center; justify-content: center;
-            z-index: 100000; animation: gmToastSlideIn 0.25s ease;
+            z-index: 100000; animation: gmToastSlideIn var(--transition-normal);
         }
         .gm-modal-card {
             background: #111827; border: 1px solid rgba(255, 255, 255, 0.12);
             color: #f8fafc; border-radius: 18px; padding: 28px; width: 90%; max-width: 480px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7); font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+            font-family: var(--font-sans);
         }
         .gm-hud-badge {
             display: inline-block; padding: 4px 8px; border-radius: 6px;
             background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.35);
-            color: #60a5fa; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+            color: #9ab9f2; font-size: 12px; font-weight: 500;
         }
         .gm-key-pill {
             background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15);
             border-radius: 6px; padding: 2px 7px; font-family: monospace; font-size: 12px; color: #f1f5f9;
         }
-        .easter-egg {
-            position: absolute;
-            right: 16px;
-            bottom: 12px;
-            width: 24px;
-            height: 24px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            z-index: 1001;
-            border-radius: 50%;
-            transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .easter-egg::before {
-            content: '';
-            width: 7px;
-            height: 7px;
-            border-radius: 50%;
-            background: #94a3b8;
-            opacity: 0.45;
-            transition: all 0.25s ease;
-            animation: gmPulse 3.5s infinite ease-in-out;
-        }
-        .easter-egg:hover {
-            transform: scale(1.35);
-        }
-        .easter-egg:hover::before {
-            background: #2563eb;
-            opacity: 1;
-            box-shadow: 0 0 10px rgba(37, 99, 235, 0.8), 0 0 4px rgba(37, 99, 235, 0.5);
-        }
-        body.dark-mode .easter-egg::before {
-            background: #64748b;
-            opacity: 0.5;
-        }
-        body.dark-mode .easter-egg:hover::before {
-            background: #60a5fa;
-            box-shadow: 0 0 10px rgba(96, 165, 250, 0.8), 0 0 4px rgba(96, 165, 250, 0.5);
-        }
-        @keyframes gmPulse {
-            0%, 100% { transform: scale(1); opacity: 0.35; }
-            50% { transform: scale(1.45); opacity: 0.75; }
-        }
     `;
     document.head.appendChild(styleEl);
-
-    // Ensure easter-egg dot exists in footer on every page
-    const footer = document.querySelector('footer');
-    if (footer && !footer.querySelector('.easter-egg')) {
-        const egg = document.createElement('div');
-        egg.className = 'easter-egg';
-        egg.title = 'ssshhh...';
-        egg.setAttribute('role', 'button');
-        egg.setAttribute('aria-label', 'Secret');
-        egg.onclick = () => {
-            if (typeof trackEasterEgg === 'function') trackEasterEgg();
-            revealSecret();
-        };
-        footer.appendChild(egg);
-    }
-
-    document.querySelectorAll('[data-action="reveal-secret"]').forEach(egg => {
-        egg.onclick = () => {
-            if (typeof trackEasterEgg === 'function') trackEasterEgg();
-            revealSecret();
-        };
-    });
 
     // Easter egg init flag
     if (!window.__gmDevEngineInit) {
@@ -420,10 +339,18 @@ function openShortcutsModal() {
             <button data-action="close-modal" style="margin-top: 20px; width: 100%; padding: 10px; background: #0f172a; color: white; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; font-weight: 600; cursor: pointer;">
                 Got it
             </button>
+            <button type="button" data-action="reveal-secret" class="nav-button" style="margin-top: 8px; color: #f8fafc;">
+                ${escapeHTML(getTranslation('show_study_tip'))}
+            </button>
         </div>
     `;
     document.body.appendChild(modal);
     modal.querySelector('[data-action="close-modal"]').addEventListener('click', closeAnyModal);
+    modal.querySelector('[data-action="reveal-secret"]').addEventListener('click', () => {
+        if (typeof trackEasterEgg === 'function') trackEasterEgg();
+        closeAnyModal();
+        revealSecret();
+    });
 }
 
 function openDevHUD() {

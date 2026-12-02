@@ -8,7 +8,7 @@ function normalizeEvent(body) {
     const type = body.type || 'visit';
     const calcType = typeof body.calcType === 'string' ? body.calcType.trim().toLowerCase() : undefined;
     if (!/^[a-zA-Z0-9_-]{3,32}$/.test(anonId) || !['visit', 'calc', 'fin'].includes(type)) return null;
-    if (type === 'calc' && !['total', 'gpa', 'cumulative', 'attendance', 'target', 'tracker', 'tracker_lms_sync'].includes(calcType)) return null;
+    if (type === 'calc' && !['total', 'gpa', 'cumulative', 'attendance', 'target', 'tracker', 'tracker_lms_sync', 'convert'].includes(calcType)) return null;
     if (body.event_id !== undefined && (typeof body.event_id !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(body.event_id))) return null;
     const financial = type === 'fin' ? normalizeFinancialFields(body) : null;
     if (type === 'fin' && !financial) return null;

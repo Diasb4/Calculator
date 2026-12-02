@@ -15,7 +15,6 @@ appendonlydir/
 backups/
 local_kv.json
 .deploy*
-/docs/
 /scripts/
 /.redis/
 *.gmbak

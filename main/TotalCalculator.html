@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=5.0">
-    <meta name="theme-color" content="#090d16">
+    <meta name="theme-color" content="#f8f8f6">
     <link rel="manifest" href="../manifest.json">
     <link rel="icon" href="../icons/icon-192.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="../icons/icon-192.svg">
@@ -22,7 +22,7 @@
     <div class="nav-buttons">
         <select id="language-toggle" class="nav-button" aria-label="Язык"><option value="ru" lang="ru">Русский</option><option value="kk" lang="kk">Қазақша</option><option value="en" lang="en">English</option></select>
         <!-- Navigation buttons container -->
-            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">🌙 Theme</button>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
             <div class="mode-dropdown">
                 <button id="mode-toggle" class="nav-button" data-translate="nav_mode">Change mode</button>
                 <div class="mode-dropdown-content" id="modeDropdown">
@@ -38,30 +38,29 @@
         <h1 data-translate="calculator_title">Калькулятор оценок</h1>
         <div class="current-mode" id="currentModeDisplay" data-translate="current_mode">Текущий режим: Стандартный</div>
 
-        <div class="input-group">
-            <label for="regmid" data-translate="regmid_label">РегМид (0-100)</label>
-            <input type="number" id="regmid" min="0" max="100" placeholder="Введите оценку" data-translate-type="placeholder" data-translate="regmid_placeholder">
+        <div class="grade-fields">
+            <div class="input-group">
+                <label for="regmid" data-translate="regmid_label">РегМид (0–100)</label>
+                <input type="number" id="regmid" min="0" max="100" placeholder="Введите оценку" data-translate-type="placeholder" data-translate="regmid_placeholder">
+            </div>
+            <div class="input-group">
+                <label for="regend" data-translate="regend_label">РегЭнд (0–100)</label>
+                <input type="number" id="regend" min="0" max="100" placeholder="Введите оценку" data-translate-type="placeholder" data-translate="regend_placeholder">
+            </div>
+            <div class="input-group">
+                <label for="regterm" data-translate="regterm_label">РегТерм (0–100)</label>
+                <input type="number" id="regterm" min="0" max="100" placeholder="Или введите РегТерм напрямую" data-translate-type="placeholder" data-translate="regterm_placeholder">
+            </div>
+            <div class="input-group">
+                <label for="final" data-translate="final_label">Файнал (0–100)</label>
+                <input type="number" id="final" min="0" max="100" placeholder="Оставьте пустым для прогноза" data-translate-type="placeholder" data-translate="final_placeholder">
+            </div>
         </div>
 
-        <div class="input-group">
-            <label for="regend" data-translate="regend_label">РегЭнд (0-100)</label>
-            <input type="number" id="regend" min="0" max="100" placeholder="Введите оценку" data-translate-type="placeholder" data-translate="regend_placeholder">
+        <div class="grade-actions">
+            <button id="calculate-btn" data-translate="calculate_btn">Рассчитать</button>
+            <button id="share-btn" class="share-button" data-translate="share_button">Создать ссылку для друга</button>
         </div>
-
-        <div class="input-group">
-            <label for="regterm" data-translate="regterm_label">РегТерм (0-100)</label>
-            <input type="number" id="regterm" min="0" max="100" placeholder="Или введите РегТерм напрямую" data-translate-type="placeholder" data-translate="regterm_placeholder">
-        </div>
-
-        <div class="input-group">
-            <label for="final" data-translate="final_label">Файнал (0-100)</label>
-            <input type="number" id="final" min="0" max="100" placeholder="Оставьте пустым для прогноза" data-translate-type="placeholder" data-translate="final_placeholder">
-        </div>
-
-        <button id="calculate-btn" data-translate="calculate_btn">Рассчитать</button>
-
-        <!-- КНОПКА ДЛЯ СОЗДАНИЯ ССЫЛКИ -->
-        <button id="share-btn" class="share-button" data-translate="share_button">Создать ссылку для друга</button>
 
         <div class="share-section" id="shareSection" style="display: none;">
             <div class="input-group">
@@ -75,14 +74,14 @@
         </div>
 
         <div class="warning-text" data-translate="warning_text">
-            Важно: Списывание ведёт к отчислению!
+            За списывание могут отчислить
         </div>
 
         <div id="result" role="status" aria-live="polite" class="result"></div>
     </div>
 
     <footer>
-        <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
+        <span data-translate="footer_copyright">&copy; 2024–2035 Not_404. If you encounter a bug, contact me via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
     </footer>
     <script src="../js/language.js"></script>

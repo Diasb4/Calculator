@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=5.0">
-    <meta name="theme-color" content="#090d16">
+    <meta name="theme-color" content="#f8f8f6">
     <title>Трекер предметов и стипендии - GradeMaster</title>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-4DVBKX599T"></script>
@@ -14,7 +14,6 @@
     <link rel="apple-touch-icon" href="../icons/icon-192.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../style/style.css">
     <link rel="stylesheet" href="../style/styleForTracker.css">
     <link rel="stylesheet" href="../style/navbarResponsive.css">
@@ -29,7 +28,7 @@
                 <option value="kk" lang="kk">Қазақша</option>
                 <option value="en" lang="en">English</option>
             </select>
-            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">🌙 Theme</button>
+            <button id="theme-toggle" class="nav-button" data-translate="nav_theme">Тема</button>
         </div>
         <a href="../main/Feedback.html" class="nav-button" data-translate="nav_feedback">Обратная связь</a>
     </nav>
@@ -38,41 +37,50 @@
         <header class="tracker-header">
             <h1 data-translate="tracker_title">Трекер предметов и стипендии</h1>
             <p class="subtitle" data-translate="tracker_subtitle">
-                Введите РегМид и РегЭнд по вашим предметам — алгоритм мгновенно покажет шансы на стипендию и самый опасный экзамен
+                Введите РегМид и РегЭнд по каждому предмету, чтобы оценить шансы на стипендию
             </p>
         </header>
 
         <!-- Dashboard Summary Card -->
-        <section class="dashboard-card" aria-label="Статистика шансов на стипендию">
+        <section class="dashboard-card" aria-labelledby="trackerForecastHeading">
+            <div class="forecast-header">
+                <h2 id="trackerForecastHeading" data-translate="tracker_forecast_heading">Прогноз стипендии</h2>
+                <p class="forecast-coverage" id="trackerCoverage" role="status"></p>
+            </div>
             <div class="gauges-row">
                 <div class="gauge-box">
                     <div class="gauge-header">
                         <span class="gauge-title" data-translate="tracker_overall_scholarship">Шанс на стипендию (70+)</span>
-                        <span class="gauge-percentage" id="gauge70Value">0%</span>
+                        <span class="gauge-percentage is-pending" id="gauge70Value">—</span>
                     </div>
-                    <div class="gauge-bar-track">
+                    <div class="gauge-bar-track" aria-hidden="true">
                         <div class="gauge-bar-fill" id="gauge70Fill" style="width: 0%;"></div>
                     </div>
                 </div>
 
                 <div class="gauge-box">
                     <div class="gauge-header">
-                        <span class="gauge-title" data-translate="tracker_overall_high">Повышенная стипендия (90+)</span>
-                        <span class="gauge-percentage" id="gauge90Value">0%</span>
+                        <span class="gauge-title" data-translate="tracker_overall_high">Шанс на повышенную стипендию (90+)</span>
+                        <span class="gauge-percentage is-pending" id="gauge90Value">—</span>
                     </div>
-                    <div class="gauge-bar-track">
+                    <div class="gauge-bar-track" aria-hidden="true">
                         <div class="gauge-bar-fill" id="gauge90Fill" style="width: 0%;"></div>
                     </div>
                 </div>
             </div>
 
-            <div class="verdict-box" id="verdictBox">
-                💎 Стипендия в безопасности
+            <div class="verdict-box" id="verdictBox" role="status">
+                Введите РегМид и РегЭнд хотя бы по одному предмету
             </div>
 
             <div class="bottleneck-box" id="bottleneckBox" style="display: none;">
                 <!-- Динамически заполняется узкое место -->
             </div>
+
+            <details class="forecast-method">
+                <summary data-translate="tracker_method_label">Как считается прогноз</summary>
+                <p data-translate="tracker_method_desc">Для каждого предмета модель оценивает шанс набрать нужный балл и перемножает оценки, считая экзамены независимыми. Модель не использует статистику прошлых экзаменов.</p>
+            </details>
         </section>
 
         <!-- Actions Toolbar -->
@@ -81,7 +89,7 @@
                 + Добавить предмет
             </button>
             <button type="button" class="btn-action btn-secondary-action" id="btnOpenImport" data-translate="tracker_import_btn">
-                📋 Импорт из Moodle / бота
+                Импорт из Moodle или бота
             </button>
             <button type="button" class="btn-action btn-secondary-action" id="btnDefaultSubjects" data-translate="tracker_default_subjects">
                 Заполнить 6 предметов
@@ -91,6 +99,9 @@
             </button>
             <button type="button" class="btn-action btn-danger-outline" id="btnClearAll" data-translate="tracker_clear">
                 Очистить всё
+            </button>
+            <button type="button" class="btn-action btn-secondary-action tracker-density" id="trackerCompact" aria-controls="subjectsList" aria-pressed="false" data-translate="tracker_compact">
+                Компактный вид
             </button>
         </div>
 
@@ -115,12 +126,12 @@
         </div>
 
         <p class="save-hint" data-translate="tracker_saved_hint">
-            💾 Данные автоматически сохраняются на вашем устройстве
+            Оценки сохраняются на этом устройстве
         </p>
     </div>
 
     <footer>
-        <span data-translate="footer_copyright">&copy; 2025 Not_404. In case of any bug contact via Telegram</span>
+        <span data-translate="footer_copyright">&copy; 2024–2035 Not_404. If you encounter a bug, contact me via Telegram</span>
         <a href="https://t.me/Qrudos" target="_blank" rel="noopener noreferrer">@Qrudos</a>.
     </footer>
 
