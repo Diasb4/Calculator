@@ -196,7 +196,7 @@ test('dictionaries: all spice and expanded evil mode keys exist in ru, kk, and e
     assert.ok(strip(bot.calculateTemplateReport('40:95, 20:90, 40:92')).includes('92.80%'));
 });
 
-test('serious mode suppresses sarcastic spice comments across calculators', () => {
+test('serious mode renders cold academic comments without sarcasm across calculators', () => {
     const vm = require('node:vm');
     const { parseHTML } = require('linkedom');
     const langCode = fs.readFileSync(path.join(root, 'js', 'language.js'), 'utf8');
@@ -216,6 +216,11 @@ test('serious mode suppresses sarcastic spice comments across calculators', () =
         return { window, document };
     };
 
+    const assertColdComment = (el, label) => {
+        assert.ok(el && el.textContent.trim().length > 5, `${label} should render cold serious comment`);
+        assert.doesNotMatch(el.textContent, /[!]|мем|чат|летник/i, `${label} serious comment must stay cold and dry`);
+    };
+
     // TargetGPA in serious mode
     const tDom = loadInSeriousMode('main/TargetGPA.html', 'js/target.js');
     tDom.document.getElementById('currentGpa').value = '2.75';
@@ -223,13 +228,13 @@ test('serious mode suppresses sarcastic spice comments across calculators', () =
     tDom.document.getElementById('futureCredits').value = '30';
     tDom.document.getElementById('targetGpa').value = '3.00';
     tDom.document.getElementById('calculate-target').click();
-    assert.equal(tDom.document.querySelector('.target-spice'), null);
+    assertColdComment(tDom.document.querySelector('.target-spice'), 'TargetGPA');
 
     // GradeConverter in serious mode
     const cDom = loadInSeriousMode('main/GradeConverter.html', 'js/converter.js');
     cDom.document.getElementById('gradeInput').value = '92';
     cDom.document.getElementById('convert-grade').click();
-    assert.equal(cDom.document.querySelector('.conv-spice'), null);
+    assertColdComment(cDom.document.querySelector('.conv-spice'), 'GradeConverter');
 
     // CalculatorGPA in serious mode
     const gDom = loadInSeriousMode('main/CalculatorGPA.html', 'js/gpa.js');
@@ -239,5 +244,153 @@ test('serious mode suppresses sarcastic spice comments across calculators', () =
     row.querySelector('.subject-credits').value = '5';
     row.querySelector('.subject-grade').value = '95';
     gDom.document.getElementById('calculate-gpa').click();
-    assert.equal(gDom.document.querySelector('.gpa-spice'), null);
+    assertColdComment(gDom.document.querySelector('.gpa-spice'), 'CalculatorGPA');
+
+    // AttendanceCalculator in serious mode vs evil mode (verifying safe tier key att_spice_safe_*, not att_spice_success_*)
+    const aSerious = loadInSeriousMode('main/AttendanceCalculator.html', 'js/att.js');
+    aSerious.document.dispatchEvent(new aSerious.window.Event('DOMContentLoaded'));
+    aSerious.document.getElementById('lessonsPerWeek').value = '3';
+    aSerious.document.getElementById('alreadyMissed').value = '1';
+    aSerious.document.getElementById('calculate-attendance').click();
+    assertColdComment(aSerious.document.querySelector('.att-spice'), 'AttendanceCalculator');
+
+    const aDom = parseHTML(fs.readFileSync(path.join(root, 'main', 'AttendanceCalculator.html'), 'utf8'));
+    aDom.window.localStorage = { getItem() { return 'evil'; }, setItem() {} };
+    const aCtx = vm.createContext(Object.assign(aDom.window, { console, document: aDom.document, window: aDom.window, localStorage: aDom.window.localStorage, location: { pathname: '/main/AttendanceCalculator.html' }, Math, Number, String, JSON }));
+    vm.runInContext(langCode, aCtx);
+    vm.runInContext(locCode, aCtx);
+    vm.runInContext(fs.readFileSync(path.join(root, 'js', 'att.js'), 'utf8'), aCtx);
+    aDom.document.dispatchEvent(new aDom.window.Event('DOMContentLoaded'));
+    aDom.document.getElementById('lessonsPerWeek').value = '3';
+    aDom.document.getElementById('alreadyMissed').value = '1';
+    aDom.document.getElementById('calculate-attendance').click();
+    const attSpiceEl = aDom.document.querySelector('.att-spice');
+    assert.ok(attSpiceEl, 'AttendanceCalculator should show .att-spice in evil mode');
+    assert.doesNotMatch(attSpiceEl.textContent, /att_spice_/);
+});
+
+test('matrix: all 7 calculators render valid localized comments across 3 modes and 3 locales without raw keys', () => {
+    const vm = require('node:vm');
+    const { parseHTML } = require('linkedom');
+    const langCode = fs.readFileSync(path.join(root, 'js', 'language.js'), 'utf8');
+    const locCode = fs.readFileSync(path.join(root, 'js', 'localization.js'), 'utf8');
+    const rawKeyRe = /\b(?:att|gpa|conv|target|evil|standard|serious|retake|tmpl)_[a-z0-9_]+\b/;
+
+    const runCalc = (htmlRel, jsRel, mode, lang, runFn) => {
+        const { window, document } = parseHTML(fs.readFileSync(path.join(root, htmlRel), 'utf8'));
+        const store = { gm_mode: mode, language: lang };
+        window.localStorage = {
+            getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+            setItem(k, v) { store[k] = String(v); }
+        };
+        const ctx = vm.createContext(Object.assign(window, {
+            console, document, window, localStorage: window.localStorage,
+            location: { pathname: '/' + htmlRel, search: '', href: 'http://localhost:3000/' + htmlRel },
+            Math, Number, String, JSON
+        }));
+        vm.runInContext(langCode, ctx);
+        vm.runInContext(locCode, ctx);
+        vm.runInContext(fs.readFileSync(path.join(root, jsRel), 'utf8'), ctx);
+        document.dispatchEvent(new window.Event('DOMContentLoaded'));
+        return runFn(document, ctx);
+    };
+
+    const specs = [
+        {
+            name: 'AttendanceCalculator',
+            html: 'main/AttendanceCalculator.html',
+            js: 'js/att.js',
+            spiceSel: '.att-spice',
+            run: (d) => {
+                d.getElementById('lessonsPerWeek').value = '3';
+                d.getElementById('alreadyMissed').value = '2';
+                d.getElementById('calculate-attendance').click();
+                return d.getElementById('result');
+            }
+        },
+        {
+            name: 'CalculatorGPA',
+            html: 'main/CalculatorGPA.html',
+            js: 'js/gpa.js',
+            spiceSel: '.gpa-spice',
+            run: (d) => {
+                d.getElementById('subjects-count').value = '1';
+                d.getElementById('generate-subjects').click();
+                const row = d.querySelector('.subject-input');
+                row.querySelector('.subject-credits').value = '5';
+                row.querySelector('.subject-grade').value = '95';
+                d.getElementById('calculate-gpa').click();
+                return d.getElementById('result');
+            }
+        },
+        {
+            name: 'CumulativeGPA',
+            html: 'main/CumulativeGPA.html',
+            js: 'js/cumulative.js',
+            spiceSel: '.gpa-spice',
+            run: (d) => {
+                d.getElementById('terms-count').value = '1';
+                d.getElementById('generate-terms').click();
+                const inputs = d.querySelectorAll('#terms-container input');
+                inputs[0].value = '3.8';
+                inputs[1].value = '20';
+                d.getElementById('calculate-cumulative').click();
+                return d.getElementById('result');
+            }
+        },
+        {
+            name: 'GradeConverter',
+            html: 'main/GradeConverter.html',
+            js: 'js/converter.js',
+            spiceSel: '.conv-spice',
+            run: (d) => {
+                d.getElementById('gradeInput').value = '92';
+                d.getElementById('convert-grade').click();
+                return d.getElementById('result');
+            }
+        },
+        {
+            name: 'TargetGPA',
+            html: 'main/TargetGPA.html',
+            js: 'js/target.js',
+            spiceSel: '.target-spice',
+            run: (d) => {
+                d.getElementById('currentGpa').value = '2.0';
+                d.getElementById('currentCredits').value = '100';
+                d.getElementById('futureCredits').value = '20';
+                d.getElementById('targetGpa').value = '3.5';
+                d.getElementById('calculate-target').click();
+                return d.getElementById('result');
+            }
+        },
+        {
+            name: 'TemplatedCalculator',
+            html: 'main/templated_calculator.html',
+            js: 'js/template.js',
+            spiceSel: '.template-spice',
+            run: (d, ctx) => {
+                vm.runInContext('showResult(92)', ctx);
+                return d.getElementById('result');
+            }
+        }
+    ];
+
+    for (const spec of specs) {
+        for (const lang of ['ru', 'kk', 'en']) {
+            const stdRes = runCalc(spec.html, spec.js, 'standard', lang, spec.run);
+            const serRes = runCalc(spec.html, spec.js, 'serious', lang, spec.run);
+            const evilRes = runCalc(spec.html, spec.js, 'evil', lang, spec.run);
+
+            for (const [mName, res] of [['standard', stdRes], ['serious', serRes], ['evil', evilRes]]) {
+                assert.doesNotMatch(res.textContent, rawKeyRe, `${spec.name}[${mName}/${lang}] rendered raw key`);
+            }
+            const stdText = stdRes.querySelector(spec.spiceSel)?.textContent?.trim();
+            const serText = serRes.querySelector(spec.spiceSel)?.textContent?.trim();
+            const evilText = evilRes.querySelector(spec.spiceSel)?.textContent?.trim();
+            assert.ok(stdText && serText && evilText, `${spec.name}[${lang}] missing comment in one of the 3 modes`);
+            assert.notEqual(stdText, evilText, `${spec.name}[${lang}] standard and evil must use distinct pools`);
+            assert.notEqual(serText, evilText, `${spec.name}[${lang}] serious and evil must use distinct pools`);
+            assert.notEqual(stdText, serText, `${spec.name}[${lang}] standard and serious must use distinct pools`);
+        }
+    }
 });

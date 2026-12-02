@@ -159,13 +159,14 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
     }
 
     const overallGPA = totalWeightedGPA / totalCredits;
-    const isSeriousMode = (() => {
-        try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
-        catch { return false; }
-    })();
     const gpaTier = overallGPA >= 3.67 ? 'high' : overallGPA >= 3.00 ? 'good' : overallGPA >= 2.00 ? 'pass' : 'low';
-    const gpaSpiceKey = `gpa_spice_${gpaTier}_${Math.floor(Math.random() * 3) + 1}`;
-    const gpaSpiceHTML = isSeriousMode ? '' : `<p class="gpa-spice"><em>${translationHTML(gpaSpiceKey)}</em></p>`;
+    const gpaSpiceHTML = (typeof getModeCommentHTML === 'function')
+        ? getModeCommentHTML(`gpa_${gpaTier}`, {
+            standard: [`gpa_std_${gpaTier}_1`, `gpa_std_${gpaTier}_2`],
+            serious: [`gpa_ser_${gpaTier}_1`, `gpa_ser_${gpaTier}_2`],
+            evil: [`gpa_spice_${gpaTier}_1`, `gpa_spice_${gpaTier}_2`, `gpa_spice_${gpaTier}_3`]
+        }, 'gpa-spice')
+        : '';
 
     // Добавляем общий GPA к результатам
     resultsHTML += `
@@ -184,6 +185,13 @@ document.getElementById('calculate-gpa').addEventListener('click', function () {
     resultDiv.innerHTML = resultsHTML;
     if (typeof window.trackCalculation === 'function') {
         window.trackCalculation('gpa');
+    }
+});
+
+window.addEventListener('modeChanged', () => {
+    const resultDiv = document.getElementById('result');
+    if (resultDiv && resultDiv.classList.contains('show')) {
+        document.getElementById('calculate-gpa')?.click();
     }
 });
 

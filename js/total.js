@@ -1,24 +1,30 @@
-let mode = (() => {
-    try {
-        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('gm_mode') : null;
-        return ['serious', 'standard', 'evil'].includes(saved) ? saved : 'standard';
-    } catch {
-        return 'standard';
-    }
-})();
+let mode = (typeof getCalcMode === 'function') ? getCalcMode() : 'standard';
 
 function changeMode(newMode) {
     if (!['serious', 'standard', 'evil'].includes(newMode)) return;
     mode = newMode;
-    try {
-        if (typeof localStorage !== 'undefined') localStorage.setItem('gm_mode', newMode);
-    } catch {}
+    if (typeof setCalcMode === 'function') {
+        setCalcMode(newMode);
+    } else {
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.setItem('gm_mode', newMode);
+        } catch {}
+    }
     updateModeDisplay();
     closeModeDropdown();
 
     document.querySelectorAll('.mode-option').forEach(option => {
         option.setAttribute('aria-pressed', String(option.getAttribute('data-mode') === newMode));
     });
+
+    const regmidVal = String(document.getElementById('regmid')?.value ?? '').trim();
+    const regendVal = String(document.getElementById('regend')?.value ?? '').trim();
+    const regtermVal = String(document.getElementById('regterm')?.value ?? '').trim();
+    const resultDiv = document.getElementById('result');
+    if (resultDiv && resultDiv.classList.contains('show') && (regtermVal !== '' || (regmidVal !== '' && regendVal !== ''))) {
+        calculate();
+        return;
+    }
 
     const modeKeys = {
         serious: 'mode_serious_msg',
@@ -64,6 +70,9 @@ function closeModeDropdown() {
 // Инициализация при загрузке страницы
 document.addEventListener('DOMContentLoaded', function () {
     updateModeDisplay();
+    document.querySelectorAll('.mode-option').forEach(option => {
+        option.setAttribute('aria-pressed', String(option.getAttribute('data-mode') === mode));
+    });
 
     // Обработчики для выпадающего меню режимов
     const modeToggle = document.getElementById('mode-toggle');
@@ -303,8 +312,8 @@ function calculate() {
             invalid: [translationHTML('invalid_msg_1'), translationHTML('invalid_msg_2')],
             pass: [translationHTML('pass_msg_1'), translationHTML('pass_msg_2')],
             fail: [translationHTML('serious_fail_1'), translationHTML('serious_fail_2')],
-            scholarship: [translationHTML('standard_scholarship_1'), translationHTML('standard_scholarship_2')],
-            highScholarship: [translationHTML('standard_high_scholarship_1'), translationHTML('standard_high_scholarship_2')],
+            scholarship: [translationHTML('serious_scholarship_1'), translationHTML('serious_scholarship_2')],
+            highScholarship: [translationHTML('serious_high_scholarship_1'), translationHTML('serious_high_scholarship_2')],
             high: [translationHTML('serious_high_1'), translationHTML('serious_high_2')],
             alreadyFailed: [translationHTML('already_failed_1'), translationHTML('already_failed_2')],
             prediction: [translationHTML('prediction_msg_1'), translationHTML('prediction_msg_2')]
@@ -450,15 +459,15 @@ function calculate() {
         if (minForPass <= 100) {
             let passComment = '';
             if (mode === 'evil') {
-                if (minForPass >= 90) passComment = translationHTML('evil_pass_comment_hard');
-                else if (minForPass >= 70) passComment = translationHTML('evil_pass_comment_medium');
-                else passComment = translationHTML('evil_pass_comment_easy');
+                if (minForPass >= 90) passComment = pick([translationHTML('evil_pass_comment_hard'), translationHTML('fc_pass_hard_evil_2'), translationHTML('fc_pass_hard_evil_3')], 'fc_pass_evil_hard');
+                else if (minForPass >= 70) passComment = pick([translationHTML('evil_pass_comment_medium'), translationHTML('fc_pass_hard_evil_2'), translationHTML('fc_pass_hard_evil_3')], 'fc_pass_evil_med');
+                else passComment = pick([translationHTML('evil_pass_comment_easy'), translationHTML('fc_pass_evil_2'), translationHTML('fc_pass_evil_3')], 'fc_pass_evil_easy');
             } else if (mode === 'serious') {
-                passComment = translationHTML('serious_pass_comment');
+                passComment = pick([translationHTML('fc_pass_ser_1'), translationHTML('fc_pass_ser_2')], 'fc_pass_ser');
             } else {
-                if (minForPass >= 90) passComment = translationHTML('standard_pass_comment_hard');
-                else if (minForPass >= 70) passComment = translationHTML('standard_pass_comment_medium');
-                else passComment = translationHTML('standard_pass_comment_easy');
+                if (minForPass >= 90) passComment = pick([translationHTML('standard_pass_comment_hard'), translationHTML('standard_pass_comment_medium')], 'fc_pass_std_hard');
+                else if (minForPass >= 70) passComment = pick([translationHTML('standard_pass_comment_medium'), translationHTML('fc_pass_std_2')], 'fc_pass_std_med');
+                else passComment = pick([translationHTML('standard_pass_comment_easy'), translationHTML('fc_pass_std_2'), translationHTML('fc_pass_std_3')], 'fc_pass_std_easy');
             }
             predictionHTML += requiredExamScore(minForPass, passComment);
         } else {
@@ -472,15 +481,16 @@ function calculate() {
         if (minForScholarship <= 100) {
             let schComment = '';
             if (mode === 'evil') {
-                if (minForScholarship >= 95) schComment = translationHTML('evil_scholarship_comment_fantasy');
-                else if (minForScholarship >= 80) schComment = translationHTML('evil_scholarship_comment_hard');
-                else schComment = translationHTML('evil_scholarship_comment_medium');
+                if (minForScholarship >= 95) schComment = pick([translationHTML('evil_scholarship_comment_fantasy'), translationHTML('fc_sch_evil_hard_2'), translationHTML('fc_sch_evil_hard_3')], 'fc_sch_evil_fan');
+                else if (minForScholarship >= 80) schComment = pick([translationHTML('evil_scholarship_comment_hard'), translationHTML('fc_sch_evil_hard_2'), translationHTML('fc_sch_evil_hard_3')], 'fc_sch_evil_hard');
+                else if (minForScholarship >= 65) schComment = pick([translationHTML('evil_scholarship_comment_medium'), translationHTML('fc_sch_evil_med_2'), translationHTML('fc_sch_evil_med_3')], 'fc_sch_evil_med');
+                else schComment = pick([translationHTML('evil_scholarship_comment_easy'), translationHTML('fc_sch_evil_easy_2'), translationHTML('fc_sch_evil_easy_3')], 'fc_sch_evil_easy');
             } else if (mode === 'serious') {
-                schComment = '';
+                schComment = pick([translationHTML('fc_sch_ser_1'), translationHTML('fc_sch_ser_2')], 'fc_sch_ser');
             } else {
-                if (minForScholarship >= 95) schComment = translationHTML('standard_scholarship_comment_hard');
-                else if (minForScholarship >= 80) schComment = translationHTML('standard_scholarship_comment_medium');
-                else schComment = translationHTML('standard_scholarship_comment_easy');
+                if (minForScholarship >= 95) schComment = pick([translationHTML('standard_scholarship_comment_hard'), translationHTML('standard_scholarship_comment_medium')], 'fc_sch_std_hard');
+                else if (minForScholarship >= 80) schComment = pick([translationHTML('standard_scholarship_comment_medium'), translationHTML('fc_sch_std_2')], 'fc_sch_std_med');
+                else schComment = pick([translationHTML('standard_scholarship_comment_easy'), translationHTML('fc_sch_std_2'), translationHTML('fc_sch_std_3')], 'fc_sch_std_easy');
             }
             predictionHTML += requiredExamScore(Math.max(50, minForScholarship), schComment);
         } else {
@@ -498,34 +508,35 @@ function calculate() {
         if (minForHighScholarship <= 100) {
             let highSchComment = '';
             if (mode === 'evil') {
-                if (minForHighScholarship >= 95) highSchComment = translationHTML('evil_high_scholarship_comment_fantasy');
-                else if (minForHighScholarship >= 85) highSchComment = translationHTML('evil_high_scholarship_comment_hard');
-                else highSchComment = translationHTML('evil_high_scholarship_comment_easy');
+                if (minForHighScholarship >= 95) highSchComment = pick([translationHTML('evil_high_scholarship_comment_fantasy'), translationHTML('fc_sch_evil_hard_2'), translationHTML('fc_sch_evil_hard_3')], 'fc_high_evil_fan');
+                else if (minForHighScholarship >= 85) highSchComment = pick([translationHTML('evil_high_scholarship_comment_hard'), translationHTML('fc_sch_evil_hard_2'), translationHTML('fc_sch_evil_hard_3')], 'fc_high_evil_hard');
+                else highSchComment = pick([translationHTML('evil_high_scholarship_comment_easy'), translationHTML('fc_sch_evil_easy_2'), translationHTML('fc_sch_evil_easy_3')], 'fc_high_evil_easy');
             } else if (mode === 'serious') {
                 if (minForHighScholarship >= 95) highSchComment = translationHTML('serious_scholarship_comment_hard');
                 else if (minForHighScholarship >= 85) highSchComment = translationHTML('serious_scholarship_comment_medium');
                 else highSchComment = translationHTML('serious_scholarship_comment_easy');
             } else {
-                if (minForHighScholarship >= 95) highSchComment = translationHTML('high_comment_hard');
-                else if (minForHighScholarship >= 85) highSchComment = translationHTML('standard_pass_comment_hard');
-                else highSchComment = translationHTML('high_comment_easy');
+                if (minForHighScholarship >= 95) highSchComment = pick([translationHTML('high_comment_hard'), translationHTML('standard_high_scholarship_comment_hard')], 'fc_high_std_hard');
+                else if (minForHighScholarship >= 85) highSchComment = pick([translationHTML('standard_pass_comment_hard'), translationHTML('standard_high_scholarship_comment_medium')], 'fc_high_std_med');
+                else highSchComment = pick([translationHTML('high_comment_easy'), translationHTML('standard_high_scholarship_comment_easy')], 'fc_high_std_easy');
             }
             predictionHTML += requiredExamScore(Math.max(50, minForHighScholarship), highSchComment);
         } else {
             const impossibleHighMsg = mode === 'evil'
-                ? translationHTML('high_impossible_evil')
-                : translationHTML('high_impossible');
+                ? pick([translationHTML('evil_impossible_high'), translationHTML('fc_high_imp_evil_2'), translationHTML('fc_high_imp_evil_3')], 'fc_high_imp_evil')
+                : mode === 'serious'
+                    ? pick([translationHTML('serious_impossible_high'), translationHTML('fc_high_imp_ser_2')], 'fc_high_imp_ser')
+                    : pick([translationHTML('high_impossible'), translationHTML('fc_high_imp_std_2')], 'fc_high_imp_std');
             predictionHTML += `<p>${impossibleHighMsg}</p>`;
         }
 
         predictionHTML += `</section></div><p class="scholarship-note">${translationHTML('course_scholarship_note')}</p>`;
 
         if (mode === 'evil') {
-            if (regScore <= 50) {
-                predictionHTML += `<p>${translationHTML('evil_tip_study')}</p>`;
-            }
-            if (regScore > 50) {
-                predictionHTML += `<p>${translationHTML('evil_tip_lucky')}</p>`;
+            if (regterm < 70) {
+                predictionHTML += `<p>${pick([translationHTML('evil_tip_study'), translationHTML('fc_tip_study_2'), translationHTML('fc_tip_study_3')], 'fc_tip_study')}</p>`;
+            } else {
+                predictionHTML += `<p>${pick([translationHTML('evil_tip_lucky'), translationHTML('fc_tip_lucky_2'), translationHTML('fc_tip_lucky_3')], 'fc_tip_lucky')}</p>`;
             }
         }
 

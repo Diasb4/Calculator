@@ -165,12 +165,13 @@
                 })}</p>
             `;
         }
-        const isSeriousMode = (() => {
-            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
-            catch { return false; }
-        })();
-        if (!isSeriousMode) {
-            summaryHTML += `<p class="target-spice"><em>${translationHTML(pickSpiceKey(spiceKey))}</em></p>`;
+        const targetTier = spiceKey.replace('target_spice_', '');
+        if (typeof getModeCommentHTML === 'function') {
+            summaryHTML += getModeCommentHTML(`target_${targetTier}`, {
+                standard: [`target_std_${targetTier}_1`, `target_std_${targetTier}_2`],
+                serious: [`target_ser_${targetTier}_1`, `target_ser_${targetTier}_2`],
+                evil: [spiceKey, `${spiceKey}_2`, `${spiceKey}_3`]
+            }, 'target-spice');
         }
 
         const forecastRows = data.forecast.map((row) => {
@@ -240,6 +241,12 @@
         });
 
         window.addEventListener('languageChanged', () => {
+            const resultDiv = document.getElementById('result');
+            if (resultDiv && resultDiv.classList.contains('show')) {
+                renderResult(false);
+            }
+        });
+        window.addEventListener('modeChanged', () => {
             const resultDiv = document.getElementById('result');
             if (resultDiv && resultDiv.classList.contains('show')) {
                 renderResult(false);

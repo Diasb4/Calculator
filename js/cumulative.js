@@ -117,13 +117,14 @@ document.getElementById('calculate-cumulative').addEventListener('click', functi
     const cumulativeGPA = totalWeighted / totalCredits;
 
     // Итоговый блок с data-translate для всех текстовых элементов
-    const isSeriousMode = (() => {
-        try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
-        catch { return false; }
-    })();
     const cumTier = cumulativeGPA >= 3.67 ? 'high' : cumulativeGPA >= 3.00 ? 'good' : cumulativeGPA >= 2.00 ? 'pass' : 'low';
-    const cumSpiceKey = `gpa_spice_${cumTier}_${Math.floor(Math.random() * 3) + 1}`;
-    const cumSpiceHTML = isSeriousMode ? '' : `<p class="gpa-spice"><em data-translate="${cumSpiceKey}">${translationHTML(cumSpiceKey)}</em></p>`;
+    const cumSpiceHTML = (typeof getModeCommentHTML === 'function')
+        ? getModeCommentHTML(`cum_${cumTier}`, {
+            standard: [`gpa_std_${cumTier}_1`, `gpa_std_${cumTier}_2`],
+            serious: [`gpa_ser_${cumTier}_1`, `gpa_ser_${cumTier}_2`],
+            evil: [`gpa_spice_${cumTier}_1`, `gpa_spice_${cumTier}_2`, `gpa_spice_${cumTier}_3`]
+        }, 'gpa-spice')
+        : '';
     resultsHTML += `
         <div class="total-gpa">
             <h3 data-translate="cumulative_total">Общий GPA (средневзвешенный):</h3>
@@ -145,6 +146,13 @@ document.getElementById('calculate-cumulative').addEventListener('click', functi
     }
     if (typeof window.trackCalculation === 'function') {
         window.trackCalculation('cumulative');
+    }
+});
+
+window.addEventListener('modeChanged', () => {
+    const resultDiv = document.getElementById('result');
+    if (resultDiv && resultDiv.classList.contains('show')) {
+        document.getElementById('calculate-cumulative')?.click();
     }
 });
 

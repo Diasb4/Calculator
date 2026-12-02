@@ -64,13 +64,14 @@
             return;
         }
 
-        const isSeriousMode = (() => {
-            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
-            catch { return false; }
-        })();
         const convTier = res.gpa >= 3.67 ? 'top' : res.gpa >= 3.00 ? 'good' : res.gpa >= 2.33 ? 'mid' : res.gpa >= 1.00 ? 'low' : 'fail';
-        const convSpiceKey = `conv_spice_${convTier}_${Math.floor(Math.random() * 3) + 1}`;
-        const convSpiceHTML = isSeriousMode ? '' : `<p class="conv-spice"><em>${translationHTML(convSpiceKey)}</em></p>`;
+        const convSpiceHTML = (typeof getModeCommentHTML === 'function')
+            ? getModeCommentHTML(`conv_${convTier}`, {
+                standard: [`conv_std_${convTier}_1`, `conv_std_${convTier}_2`],
+                serious: [`conv_ser_${convTier}_1`, `conv_ser_${convTier}_2`],
+                evil: [`conv_spice_${convTier}_1`, `conv_spice_${convTier}_2`, `conv_spice_${convTier}_3`]
+            }, 'conv-spice')
+            : '';
 
         resultDiv.className = `result ${res.status} show`;
         resultDiv.innerHTML = `
@@ -111,6 +112,12 @@
             });
         });
         window.addEventListener('languageChanged', () => {
+            const resultDiv = document.getElementById('result');
+            if (resultDiv && resultDiv.classList.contains('show')) {
+                renderConversion(false);
+            }
+        });
+        window.addEventListener('modeChanged', () => {
             const resultDiv = document.getElementById('result');
             if (resultDiv && resultDiv.classList.contains('show')) {
                 renderConversion(false);

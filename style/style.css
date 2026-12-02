@@ -144,7 +144,7 @@ nav.navbar {
     line-height: 20px; text-decoration: none; white-space: nowrap;
     transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
 }
-.nav-button:hover { background: var(--bg-surface-subtle); color: var(--text-main); border-color: var(--border-default); }
+.nav-button:hover { background-color: var(--bg-surface-subtle); color: var(--text-main); border-color: var(--border-default); }
 nav > .nav-button, .nav-feedback { border-color: transparent; }
 select.nav-button {
     appearance: none;

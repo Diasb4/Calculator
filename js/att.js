@@ -67,19 +67,17 @@ function calculateAttendance() {
     // Формируем результат
     resultDiv.className = `result ${statusClass} show`;
 
+    const spiceTier = statusClass === 'success' ? 'safe' : statusClass;
+    const spiceHTML = (typeof getModeCommentHTML === 'function')
+        ? getModeCommentHTML(`att_${spiceTier}`, {
+            standard: [`att_std_${spiceTier}_1`, `att_std_${spiceTier}_2`],
+            serious: [`att_ser_${spiceTier}_1`, `att_ser_${spiceTier}_2`],
+            evil: [`att_spice_${spiceTier}_1`, `att_spice_${spiceTier}_2`, `att_spice_${spiceTier}_3`]
+        }, 'att-spice')
+        : '';
+
     let statusBadgeHTML = '';
     if (hasMissedInput) {
-        const spicePool = [
-            `att_spice_${statusClass}_1`,
-            `att_spice_${statusClass}_2`,
-            `att_spice_${statusClass}_3`
-        ];
-        const isSeriousMode = (() => {
-            try { return typeof localStorage !== 'undefined' && localStorage.getItem('gm_mode') === 'serious'; }
-            catch { return false; }
-        })();
-        const spiceKey = spicePool[Math.floor(Math.random() * spicePool.length)];
-        const spiceHTML = isSeriousMode ? '' : `<p class="att-spice"><em>${translationHTML(spiceKey)}</em></p>`;
         statusBadgeHTML = `
         <div class="att-status-badge ${statusClass}">
             <span class="att-status-text">${translationHTML(statusText)}</span>
@@ -89,6 +87,8 @@ function calculateAttendance() {
                 <span>${translationHTML('att_remaining_safe')} <strong>${remainingSafe >= 0 ? remainingSafe : 0}</strong></span>
             </div>
         </div>`;
+    } else if (spiceHTML) {
+        statusBadgeHTML = spiceHTML;
     }
 
     const markerPos = Math.min(98, Math.max(2, (alreadyMissed / (totalLessons * 0.4 || 1)) * 100));
@@ -130,4 +130,11 @@ function calculateAttendance() {
         window.trackCalculation('attendance');
     }
 }
+
+window.addEventListener('modeChanged', () => {
+    const resultDiv = document.getElementById('result');
+    if (resultDiv && resultDiv.classList.contains('show')) {
+        calculateAttendance();
+    }
+});
 

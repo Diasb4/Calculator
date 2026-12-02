@@ -436,33 +436,52 @@ function calculateSection(sectionId, sectionWeight) {
 function showResult(totalScore) {
     const resultDiv = document.getElementById('result');
 
-    let status, message, comment;
+    let status, message, tier, seriousKey;
 
     if (totalScore >= 90) {
         status = 'success';
+        tier = 'high';
         message = `${translationHTML('template_excellent')}`;
-        comment = translationHTML('template_excellent_comment');
+        seriousKey = 'template_excellent_comment';
     } else if (totalScore >= 70) {
         status = 'success';
+        tier = 'good';
         message = `${translationHTML('template_good')}`;
-        comment = translationHTML('template_good_comment');
+        seriousKey = 'template_good_comment';
     } else if (totalScore >= 50) {
         status = 'warning';
+        tier = 'pass';
         message = `${translationHTML('template_satisfactory')}`;
-        comment = translationHTML('template_satisfactory_comment');
+        seriousKey = 'template_satisfactory_comment';
     } else {
         status = 'danger';
+        tier = 'fail';
         message = `${translationHTML('template_unsatisfactory')}`;
-        comment = translationHTML('template_unsatisfactory_comment');
+        seriousKey = 'template_unsatisfactory_comment';
     }
+
+    const modeCommentHTML = (typeof getModeCommentHTML === 'function')
+        ? getModeCommentHTML(`tmpl_${tier}`, {
+            standard: [`tmpl_std_${tier}_1`, `tmpl_std_${tier}_2`],
+            serious: [`tmpl_ser_${tier}_1`, `tmpl_ser_${tier}_2`],
+            evil: [`tmpl_evil_${tier}_1`, `tmpl_evil_${tier}_2`, `tmpl_evil_${tier}_3`]
+        }, 'template-spice')
+        : `<p>${translationHTML(seriousKey)}</p>`;
 
     resultDiv.className = `result ${status} show`;
     resultDiv.innerHTML = `
                 <h2>${message}</h2>
-                <p>${comment}</p>
+                ${modeCommentHTML}
                 <p class="score">${translationHTML('template_overall_result')} ${totalScore.toFixed(2)}</p>
             `;
 }
+
+window.addEventListener('modeChanged', () => {
+    const resultDiv = document.getElementById('result');
+    if (resultDiv && resultDiv.classList.contains('show')) {
+        calculateAll({ track: false });
+    }
+});
 
 // Автоматический расчет при изменении оценок
 document.addEventListener('input', function (e) {

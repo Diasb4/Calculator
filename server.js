@@ -189,7 +189,8 @@ function sendFile(res, filePath, pathname) {
     for (const { key, value } of SECURITY_HEADERS) {
         res.setHeader(key, value);
     }
-    res.setHeader('Cache-Control', ext === '.html' || pathname === '/sw.js' ? 'no-cache' : 'public, max-age=3600');
+    const noCacheAsset = !isProduction() && (ext === '.js' || ext === '.css');
+    res.setHeader('Cache-Control', ext === '.html' || pathname === '/sw.js' || noCacheAsset ? 'no-cache' : 'public, max-age=3600');
 
     const stream = fs.createReadStream(filePath);
     stream.on('error', () => {

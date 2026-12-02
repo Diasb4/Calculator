@@ -1,4 +1,6 @@
 const supportedLanguages = ['ru', 'kk', 'en'];
+const supportedModes = ['standard', 'serious', 'evil'];
+const commentLastPickIndex = new Map();
 
 function readPreference(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -6,6 +8,54 @@ function readPreference(key) {
 
 function savePreference(key, value) {
     try { localStorage.setItem(key, value); } catch { /* Preferences are optional. */ }
+}
+
+function getCalcMode() {
+    const saved = readPreference('gm_mode');
+    return supportedModes.includes(saved) ? saved : 'standard';
+}
+
+function updateModeSelect() {
+    const select = document.getElementById('mode-select');
+    if (!select) return;
+    const active = getCalcMode();
+    select.value = active;
+    select.setAttribute('aria-label', getTranslation('nav_mode'));
+    const labelKeys = { standard: 'mode_standard', serious: 'mode_serious', evil: 'mode_evil' };
+    Array.from(select.options || []).forEach(opt => {
+        const key = labelKeys[opt.value];
+        if (key) opt.textContent = getTranslation(key);
+    });
+}
+
+function setCalcMode(newMode) {
+    if (!supportedModes.includes(newMode)) return getCalcMode();
+    savePreference('gm_mode', newMode);
+    updateModeSelect();
+    if (typeof updateModeDisplay === 'function') updateModeDisplay();
+    try { window.dispatchEvent(new CustomEvent('modeChanged', { detail: { mode: newMode } })); } catch { /* Ignore */ }
+    return newMode;
+}
+
+function pickCommentKey(keys, bucket = '') {
+    if (!Array.isArray(keys) || keys.length === 0) return '';
+    if (keys.length === 1) return keys[0];
+    const cacheKey = bucket || keys.join('|');
+    const prev = commentLastPickIndex.get(cacheKey);
+    let idx = Math.floor(Math.random() * keys.length);
+    if (idx === prev) idx = (idx + 1) % keys.length;
+    commentLastPickIndex.set(cacheKey, idx);
+    return keys[idx];
+}
+
+function getModeCommentHTML(bucket, pools, cssClass = '') {
+    const activeMode = getCalcMode();
+    const list = pools && pools[activeMode];
+    if (!Array.isArray(list) || list.length === 0) return '';
+    const key = pickCommentKey(list, `${bucket}:${activeMode}`);
+    if (!key) return '';
+    const inner = translationHTML(key);
+    return cssClass ? `<p class="${escapeHTML(cssClass)}"><em>${inner}</em></p>` : inner;
 }
 
 function initialLanguage() {
@@ -58,6 +108,7 @@ function applyTranslations() {
         }
     });
     updateLanguageButton();
+    updateModeSelect();
     updateThemeButton();
     updateHtmlLang();
     updatePageTitle();
@@ -114,6 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateThemeButton();
     });
     document.getElementById('language-toggle')?.addEventListener('change', event => switchLanguage(event.target.value));
+    document.getElementById('mode-select')?.addEventListener('change', event => setCalcMode(event.target.value));
     applyTranslations();
     initEasterEggEngine();
 });
