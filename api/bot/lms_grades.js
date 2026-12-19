@@ -1,5 +1,6 @@
 // api/bot/lms_grades.js
 const { safeErrorLabel } = require('../_lib/util.js');
+const { fetchLms, lmsRequestError } = require('./lms-network.js');
 // Модуль прямого парсинга журнала оценок Moodle LMS (lms.astanait.edu.kz)
 // Извлекает актуальные баллы Register Midterm, Register Endterm и Register Final по всем курсам студента.
 
@@ -187,14 +188,13 @@ async function fetchMoodleStudentGrades(moodleSession) {
 
     try {
         // 1. Запрашиваем обзор оценок всех курсов
-        const overviewRes = await fetch(`${LMS_BASE_URL}/grade/report/overview/index.php`, {
+        const overviewRes = await fetchLms(`${LMS_BASE_URL}/grade/report/overview/index.php`, {
             headers: {
                 'Cookie': cookieHeader,
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
             },
-            redirect: 'manual',
-            signal: AbortSignal.timeout(15000)
-        });
+            redirect: 'manual'
+        }, 15000);
 
         if (overviewRes.status === 302 || overviewRes.status === 303) {
             const loc = overviewRes.headers.get('location') || '';
@@ -206,6 +206,8 @@ async function fetchMoodleStudentGrades(moodleSession) {
                 };
             }
         }
+
+        if (!overviewRes.ok) return { ok: false, error: `LMS ответил с кодом HTTP ${overviewRes.status}.` };
 
         const overviewHtml = await overviewRes.text();
         if (overviewHtml.includes('name="logintoken"') || overviewHtml.includes('login-form')) {
@@ -235,19 +237,19 @@ async function fetchMoodleStudentGrades(moodleSession) {
         const fetchCourseGrades = async (course) => {
             try {
                 const reportUrl = `${LMS_BASE_URL}/grade/report/user/index.php?id=${encodeURIComponent(course.id)}`;
-                const userRes = await fetch(reportUrl, {
+                const userRes = await fetchLms(reportUrl, {
                     headers: {
                         'Cookie': cookieHeader,
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
                     },
-                    redirect: 'manual',
-                    signal: AbortSignal.timeout(15000)
-                });
+                    redirect: 'manual'
+                }, 15000);
                 // A redirect here means the session was dropped mid-sync (login page)
                 if (!userRes.ok) return null;
                 const userHtml = await userRes.text();
                 return parseCourseUserGrades(userHtml, course.name);
             } catch (err) {
+                if (lmsRequestError(err)) throw err;
                 console.warn(`Ошибка парсинга курса ${course.id}:`, safeErrorLabel(err));
                 return null;
             }
@@ -266,9 +268,11 @@ async function fetchMoodleStudentGrades(moodleSession) {
             courses: validCourses
         };
     } catch (err) {
+        const requestError = lmsRequestError(err);
         return {
             ok: false,
-            error: 'Сетевая ошибка при обращении к LMS. Попробуйте позже.'
+            error: requestError || 'Сетевая ошибка при обращении к LMS. Попробуйте позже.',
+            retryLater: true
         };
     }
 }

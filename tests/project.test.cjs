@@ -2014,10 +2014,10 @@ test('Top-3: SWR in-memory caching and snapshot fallback on 502/timeout for LMS 
         assert.strictEqual(fetchCount, 1);
         assert.strictEqual(res1.quizzesCount, 1);
 
-        // 2. Second immediate call uses SWR memory cache without network fetch
+        // 2. Second immediate call uses the LMS calendar cache without a network fetch
         const res2 = await lms.getUpcomingDeadlines(calUrl);
         assert.ok(res2.ok);
-        assert.strictEqual(fetchCount, 1, 'Subsequent call within 60s must use SWR cache');
+        assert.strictEqual(fetchCount, 1, 'Subsequent call before the refresh interval expires must use the LMS cache');
 
         // 3. Upstream LMS goes down (502 Bad Gateway) -> snapshot fallback is served with isStale: true
         shouldFail = true;

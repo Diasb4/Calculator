@@ -2723,7 +2723,8 @@ async function executeSetLms(chatId, val, isGauharUser) {
             disable_web_page_preview: true
         });
     } else {
-        return sendMessage(chatId, '⚠️ <b>Ошибка подключения к LMS:</b> ' + esc(testRes.error) + '\n\nУбедитесь, что скопировали корректную ссылку на экспорт календаря или актуальное значение <code>MoodleSession</code> из lms.astanait.edu.kz.', {
+        const advice = testRes.retryLater ? '' : '\n\nУбедитесь, что скопировали корректную ссылку на экспорт календаря или актуальное значение <code>MoodleSession</code> из lms.astanait.edu.kz.';
+        return sendMessage(chatId, '⚠️ <b>Ошибка подключения к LMS:</b> ' + esc(testRes.error) + advice, {
             reply_markup: getMainKeyboard(chatId)
         });
     }
@@ -3655,7 +3656,8 @@ async function handleMessage(msg) {
         const gradesResult = await lmsGrades.fetchMoodleStudentGrades(targetSession);
 
         if (!gradesResult.ok) {
-            return sendMessage(chatId, `⚠️ <b>Ошибка получения оценок из LMS:</b>\n${esc(gradesResult.error || 'Не удалось загрузить журнал.')}\n\nПопробуй обновить куку: <code>/sync_lms ВАША_НОВАЯ_КУКА</code>`, { reply_markup: getMainKeyboard(chatId) });
+            const advice = gradesResult.retryLater ? '' : '\n\nПопробуй обновить куку: <code>/sync_lms ВАША_НОВАЯ_КУКА</code>';
+            return sendMessage(chatId, `⚠️ <b>Ошибка получения оценок из LMS:</b>\n${esc(gradesResult.error || 'Не удалось загрузить журнал.')}${advice}`, { reply_markup: getMainKeyboard(chatId) });
         }
 
         let synthesizedText = '';

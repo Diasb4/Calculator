@@ -20,6 +20,7 @@ const {
 
 const LMS_BASE_URL = 'https://lms.astanait.edu.kz';
 const { publicDispatcher, readTextLimited } = require('../_lib/public-network.js');
+const { fetchLms, lmsRequestError } = require('./lms-network.js');
 const MAX_SUBSCRIBERS_LIMIT = parseInt(process.env.LMS_MAX_SUBSCRIBERS_LIMIT || process.env.MAX_SUBSCRIBERS_LIMIT || '200', 10);
 
 // In-memory fallback хранилище для serverless / тестов
@@ -28,8 +29,9 @@ const lmsSubscribersMemory = new Set();
 const lmsCompletedEventsMemory = new BoundedMap(5000);
 const lmsCacheMemory = new BoundedMap(2000); // cacheKey -> { timestamp, data }
 const lmsLastSuccessfulSnapshot = new BoundedMap(2000); // cacheKey -> { timestamp, data }
-const LMS_CACHE_TTL_MS = 60 * 1000; // 60 секунд SWR
+const LMS_CACHE_TTL_MS = 60 * 60 * 1000;
 const LMS_CALENDAR_TIMEOUT_MS = 15000;
+const lmsCalendarInFlight = new Map();
 
 /**
  * Вычислить дату конца текущей недели (Воскресенье 23:59:59.999 по времени Астаны UTC+5)
@@ -381,15 +383,14 @@ async function generatePermanentCalendarUrl(moodleSession) {
     const cookieHeader = `MoodleSession=${cleanSession}`;
 
     // 1. Проверяем валидность и получаем sesskey из /calendar/export.php
-    const exportPageRes = await fetch(`${LMS_BASE_URL}/calendar/export.php`, {
+    const exportPageRes = await fetchLms(`${LMS_BASE_URL}/calendar/export.php`, {
         headers: {
             'Cookie': cookieHeader,
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
         },
         redirect: 'manual',
-        dispatcher: publicDispatcher,
-        signal: AbortSignal.timeout(15000)
-    });
+        dispatcher: publicDispatcher
+    }, LMS_CALENDAR_TIMEOUT_MS);
 
     if (exportPageRes.status === 302 || exportPageRes.status === 303) {
         const loc = exportPageRes.headers.get('location') || '';
@@ -429,7 +430,7 @@ async function generatePermanentCalendarUrl(moodleSession) {
     formData.append('period[timeperiod]', 'recentupcoming');
     formData.append('generateurl', 'Get calendar URL');
 
-    const generateRes = await fetch(`${LMS_BASE_URL}/calendar/export.php`, {
+    const generateRes = await fetchLms(`${LMS_BASE_URL}/calendar/export.php`, {
         method: 'POST',
         headers: {
             'Cookie': cookieHeader,
@@ -438,9 +439,8 @@ async function generatePermanentCalendarUrl(moodleSession) {
         },
         body: formData.toString(),
         redirect: 'manual',
-        dispatcher: publicDispatcher,
-        signal: AbortSignal.timeout(15000)
-    });
+        dispatcher: publicDispatcher
+    }, LMS_CALENDAR_TIMEOUT_MS);
 
     if (generateRes.status === 302 || generateRes.status === 303) {
         const loc = generateRes.headers.get('location') || '';
@@ -468,6 +468,18 @@ async function generatePermanentCalendarUrl(moodleSession) {
         calendarUrl,
         userName,
         sesskey
+    };
+}
+
+function deadlineTiming(dueDate, now = Date.now()) {
+    const diffMs = new Date(dueDate).getTime() - now;
+    const diffMinutes = Math.round(diffMs / (60 * 1000));
+    return {
+        diffMinutes,
+        diffHours: Math.round(diffMs / (60 * 60 * 1000) * 10) / 10,
+        diffDays: Math.ceil(diffMs / (24 * 60 * 60 * 1000)),
+        isPast: diffMs < 0,
+        isCriticalHour: diffMinutes > 0 && diffMinutes <= 60
     };
 }
 
@@ -513,12 +525,6 @@ function parseIcalEvents(icalText) {
             : `${LMS_BASE_URL}/calendar/view.php?view=upcoming`;
 
         if (dueDate) {
-            const now = Date.now();
-            const diffMs = dueDate.getTime() - now;
-            const diffMinutes = Math.round(diffMs / (60 * 1000));
-            const diffHours = Math.round(diffMs / (60 * 60 * 1000) * 10) / 10;
-            const diffDays = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
-
             const lowerTitle = cleanTitle.toLowerCase();
             const lowerCourse = courseName.toLowerCase();
             const isAttendance = lowerTitle.includes('attendance') ||
@@ -539,11 +545,7 @@ function parseIcalEvents(icalText) {
                 courseName,
                 dueDate: dueDate.toISOString(),
                 timestamp: Math.floor(dueDate.getTime() / 1000),
-                diffMinutes,
-                diffHours,
-                diffDays,
-                isPast: diffMs < 0,
-                isCriticalHour: diffMinutes > 0 && diffMinutes <= 60,
+                ...deadlineTiming(dueDate),
                 isAttendance,
                 isAssignment,
                 isQuiz,
@@ -558,6 +560,29 @@ function parseIcalEvents(icalText) {
     return events;
 }
 
+function refreshDeadlineTiming(result) {
+    const data = JSON.parse(JSON.stringify(result));
+    if (!data.ok) return data;
+    const now = Date.now();
+    data.allEvents = data.allEvents.map(event => ({ ...event, ...deadlineTiming(event.dueDate, now) }));
+    data.activeEvents = data.allEvents.filter(event => !event.isPast);
+    data.academicEvents = data.activeEvents.filter(event => !event.isAttendance);
+    data.attendanceEvents = data.activeEvents.filter(event => event.isAttendance);
+    data.quizzesCount = data.academicEvents.length;
+    return data;
+}
+
+function calendarCacheTtl(data, now) {
+    let ttl = LMS_CACHE_TTL_MS;
+    for (const event of data.academicEvents) {
+        const remainingMs = Date.parse(event.dueDate) - now;
+        if (remainingMs < 0) continue;
+        if (remainingMs <= 2 * 60 * 60 * 1000) return 15 * 60 * 1000;
+        if (remainingMs <= 24 * 60 * 60 * 1000) ttl = 30 * 60 * 1000;
+    }
+    return ttl;
+}
+
 /**
  * Получить список всех актуальных дедлайнов LMS по сессии или URL календаря
  */
@@ -566,28 +591,43 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         return { ok: false, error: 'Сессия LMS не настроена' };
     }
 
-    let calendarUrl = String(sessionOrUrl).trim();
+    const input = String(sessionOrUrl).trim();
+    const calendarUrl = normalizeLmsUrl(input) || input;
     const cacheKey = hashCacheKey(calendarUrl);
 
     if (!forceRefresh && lmsCacheMemory.has(cacheKey)) {
         const cached = lmsCacheMemory.get(cacheKey);
-        if (Date.now() - cached.timestamp < LMS_CACHE_TTL_MS) {
-            return JSON.parse(JSON.stringify(cached.data));
+        const now = Date.now();
+        if (now - cached.timestamp < calendarCacheTtl(cached.data, now)) {
+            return refreshDeadlineTiming(cached.data);
         }
     }
 
+    if (lmsCalendarInFlight.has(cacheKey)) {
+        return refreshDeadlineTiming(await lmsCalendarInFlight.get(cacheKey));
+    }
+    const request = loadUpcomingDeadlines(calendarUrl, cacheKey);
+    lmsCalendarInFlight.set(cacheKey, request);
+    try {
+        return refreshDeadlineTiming(await request);
+    } finally {
+        lmsCalendarInFlight.delete(cacheKey);
+    }
+}
+
+async function loadUpcomingDeadlines(calendarUrl, cacheKey) {
     function calendarFallback(error, diagnostic) {
-        console.warn('LMS calendar update failed:', diagnostic);
+        if (diagnostic) console.warn('LMS calendar update failed:', diagnostic);
         const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
         if (snap) {
             return {
-                ...JSON.parse(JSON.stringify(snap.data)),
+                ...snap.data,
                 isStale: true,
                 staleTimestamp: snap.timestamp,
                 staleReason: error
             };
         }
-        return { ok: false, error };
+        return { ok: false, error, retryLater: true };
     }
 
     // Если передан не URL, а кука MoodleSession — генерируем постоянный URL
@@ -600,6 +640,8 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         try {
             genRes = await generatePermanentCalendarUrl(calendarUrl);
         } catch (err) {
+            const requestError = lmsRequestError(err);
+            if (requestError) return calendarFallback(requestError);
             return calendarFallback('Не удалось получить ссылку на календарь LMS.', safeErrorLabel(err.cause || err));
         }
         if (!genRes.ok) {
@@ -621,16 +663,15 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
     calendarUrl = normalizeLmsUrl(calendarUrl);
     if (!calendarUrl || new URL(calendarUrl).pathname !== '/calendar/export_execute.php') return { ok: false, error: 'Недопустимый адрес календаря LMS' };
     try {
-        const res = await fetch(calendarUrl, {
+        const res = await fetchLms(calendarUrl, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
             },
             redirect: 'error',
-            dispatcher: publicDispatcher,
-            signal: AbortSignal.timeout(LMS_CALENDAR_TIMEOUT_MS)
-        });
+            dispatcher: publicDispatcher
+        }, LMS_CALENDAR_TIMEOUT_MS);
 
-        if (res.status === 403 || res.status === 401) {
+        if (res.status === 401) {
             return { ok: false, sessionExpired: true, error: 'Токен календаря Moodle недействителен' };
         }
 
@@ -663,8 +704,10 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         lmsCacheMemory.set(cacheKey, { timestamp: Date.now(), data });
         lmsLastSuccessfulSnapshot.set(cacheKey, { timestamp: Date.now(), data });
 
-        return JSON.parse(JSON.stringify(data));
+        return data;
     } catch (err) {
+        const requestError = lmsRequestError(err);
+        if (requestError) return calendarFallback(requestError);
         const diagnostic = safeErrorLabel(err.cause || err);
         const error = ['timeout', 'ETIMEDOUT'].includes(diagnostic)
             ? `LMS не ответил в течение ${LMS_CALENDAR_TIMEOUT_MS / 1000} секунд.`
