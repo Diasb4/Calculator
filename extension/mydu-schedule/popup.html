@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Импорт расписания My DU</title>
+    <style>
+        :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+        body { width: 310px; margin: 16px; }
+        h1 { font-size: 18px; margin: 0 0 12px; }
+        p, li { line-height: 1.45; }
+        label, input, button { display: block; }
+        input, button { margin: 8px 0; padding: 7px 10px; font: inherit; }
+        ul { padding-inline-start: 20px; }
+        li + li { margin-top: 5px; }
+        li > small { display: block; }
+    </style>
+    <script src="read-schedule.js" defer></script>
+    <script src="popup.js" defer></script>
+</head>
+<body>
+    <h1>Импорт расписания My DU</h1>
+    <form id="read-form">
+        <p id="week-range"></p>
+        <details>
+            <summary>Выбрать другую неделю</summary>
+            <label for="lesson-date">Любая дата этой недели</label>
+            <input type="date" id="lesson-date">
+        </details>
+        <button id="read" type="submit">Собрать неделю</button>
+    </form>
+    <p id="status" role="status"></p>
+    <ul id="preview" aria-label="Дни расписания"></ul>
+    <button id="copy" type="button" hidden>Скопировать команду</button>
+    <button id="reset" type="button" hidden>Очистить черновик</button>
+</body>
+</html>

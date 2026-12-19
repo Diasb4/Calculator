@@ -1492,24 +1492,42 @@ test('Telegram Bot: LMS commands (/lms, /set_lms, /del_lms) and keyboard updates
 
         // 3. Connect LMS via /set_lms
         const originalGetDeadlines = lms.getUpcomingDeadlines;
-        lms.getUpcomingDeadlines = async () => ({
-            ok: true,
-            calendarUrl: 'https://lms.astanait.edu.kz/calendar/export_execute.php?userid=123&authtoken=abc',
-            academicEvents: [
-                {
-                    id: '1',
-                    title: 'Lab 1',
-                    courseName: 'Java',
-                    dueDate: new Date(Date.now() + 86400000).toISOString(),
-                    diffMinutes: 1440,
-                    diffDays: 1,
-                    isPast: false,
-                    link: 'https://lms.astanait.edu.kz/'
-                }
-            ],
-            attendanceEvents: [],
-            quizzesCount: 1
-        });
+        lms.getUpcomingDeadlines = async (_session, forceRefresh) => {
+            assert.equal(forceRefresh, true);
+            return {
+                ok: true,
+                isStale: true,
+                staleReason: 'LMS не ответил в течение 15 секунд.',
+                academicEvents: [],
+                quizzesCount: 0
+            };
+        };
+        await authorizedWebhook(bot, createReq('/set_lms valid_session_token'), mockRes);
+        assert.match(sentMessages.at(-1).text, /Не удалось подтвердить подключение/);
+        assert.match(sentMessages.at(-1).text, /Показана сохранённая копия/);
+        assert.equal(await lms.getUserLmsSession(studentId), null);
+
+        lms.getUpcomingDeadlines = async (_session, forceRefresh) => {
+            assert.equal(forceRefresh, true);
+            return {
+                ok: true,
+                calendarUrl: 'https://lms.astanait.edu.kz/calendar/export_execute.php?userid=123&authtoken=abc',
+                academicEvents: [
+                    {
+                        id: '1',
+                        title: 'Lab 1',
+                        courseName: 'Java',
+                        dueDate: new Date(Date.now() + 86400000).toISOString(),
+                        diffMinutes: 1440,
+                        diffDays: 1,
+                        isPast: false,
+                        link: 'https://lms.astanait.edu.kz/'
+                    }
+                ],
+                attendanceEvents: [],
+                quizzesCount: 1
+            };
+        };
 
         await authorizedWebhook(bot, createReq('/set_lms valid_session_token'), mockRes);
         const connectMsg = sentMessages[sentMessages.length - 1];
@@ -2007,8 +2025,20 @@ test('Top-3: SWR in-memory caching and snapshot fallback on 502/timeout for LMS 
         assert.ok(resStale.ok, 'Must succeed with stale snapshot');
         assert.strictEqual(resStale.isStale, true);
         const staleFormatted = lms.formatLmsDeadlinesMessage(resStale);
-        assert.match(staleFormatted, /Сервер LMS сейчас перегружен/);
+        assert.match(staleFormatted, /LMS ответил с кодом HTTP 502/);
         assert.match(staleFormatted, /Lab Assignment 1/);
+
+        const fixtureFetch = global.fetch;
+        global.fetch = async () => { throw new DOMException('Timeout', 'TimeoutError'); };
+        const timedOut = await lms.getUpcomingDeadlines(calUrl, true);
+        assert.equal(timedOut.isStale, true);
+        assert.match(lms.formatLmsDeadlinesMessage(timedOut), /LMS не ответил в течение 15 секунд/);
+
+        global.fetch = fixtureFetch;
+        shouldFail = false;
+        const recovered = await lms.getUpcomingDeadlines(calUrl, true);
+        assert.equal(recovered.ok, true);
+        assert.equal(recovered.isStale, undefined);
 
         // 4. AITU Learn SWR caching & snapshot fallback
         aitu._quizCacheMemory.clear();
@@ -2422,7 +2452,7 @@ test('Auto-detection: Calendar export URL and Learn cookie automatically connect
         assert.ok(studentResponses.length >= 1);
         const lastResponse = studentResponses[studentResponses.length - 1].body.text;
         assert.match(lastResponse, /Moodle LMS успешно подключен/);
-        assert.match(lastResponse, /Сгенерирован вечный токен календаря/);
+        assert.match(lastResponse, /Подключён вечный токен календаря/);
 
         // B) Stored user session has the calendar URL
         const savedUrl = await lms.getUserLmsSession(studentId);

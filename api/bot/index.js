@@ -6,6 +6,7 @@
 const aitu = require('./aitu.js');
 const lms = require('./lms.js');
 const lmsGrades = require('./lms_grades.js');
+const { MYDU_SCHEDULE_BUTTON, handleMyDuScheduleCommand, handleMyDuScheduleCallback } = require('./mydu-schedule.js');
 const statsEngine = require('../stats/engine.js');
 const { setTimeout: delay } = require('node:timers/promises');
 const { safeCompare, getBotToken, getAdminChatIds, isProduction, esc, BoundedMap } = require('../_lib/util.js');
@@ -327,6 +328,9 @@ function getMainKeyboard(chatId) {
         [{ text: 'Итоговая оценка' }, { text: 'Калькулятор GPA' }],
         [{ text: '🧮 Калькуляторы ▾' }, { text: '⚙️ Прочее ▾' }]
     ];
+    if (process.env.MYDU_SCHEDULE_TEST_ENABLED === 'true' && Number(chatId) > 0) {
+        keyboard.splice(1, 0, [{ text: MYDU_SCHEDULE_BUTTON }]);
+    }
 
     if (isUserAdmin) {
         keyboard.unshift(
@@ -1747,6 +1751,18 @@ async function handleCallbackQuery(cq) {
         return answerCallbackQuery(cq.id, 'Доступ запрещён.', true);
     }
 
+    if (data.startsWith('mydu:')) {
+        const messageId = cq.message?.message_id;
+        if (process.env.MYDU_SCHEDULE_TEST_ENABLED !== 'true' || chatType !== 'private' || !messageId) {
+            return answerCallbackQuery(cq.id, 'Расписание доступно в личном чате с тестовым ботом.', true);
+        }
+        const reply = handleMyDuScheduleCallback(data, chatId);
+        if (!reply) return answerCallbackQuery(cq.id, 'Не удалось открыть расписание.', true);
+        await answerCallbackQuery(cq.id);
+        if (reply.send) return sendMessage(chatId, reply.text, reply.options);
+        return editMessageText(chatId, messageId, reply.text, reply.options);
+    }
+
     // Group isolation: personal sessions, deadlines, quizzes and admin actions require private chat
     if (isGroup && /^(adm_|user_|mark_|unmark_|lms_|course_|done_)/.test(data)) {
         return answerCallbackQuery(cq.id, 'Эта функция доступна только в личном чате с ботом.', true);
@@ -2669,8 +2685,17 @@ async function executeSetLms(chatId, val, isGauharUser) {
         return sendMessage(chatId, limitCheck.message, { reply_markup: getMainKeyboard(chatId) });
     }
 
-    await sendMessage(chatId, '⏳ <i>Проверяю подключение к lms.astanait.edu.kz и генерирую вечный токен...</i>');
-    const testRes = await lms.getUpcomingDeadlines(cleanVal);
+    await sendMessage(chatId, isUrl
+        ? '⏳ <i>Проверяю ссылку календаря lms.astanait.edu.kz...</i>'
+        : '⏳ <i>Проверяю подключение к lms.astanait.edu.kz и генерирую вечный токен...</i>');
+    const testRes = await lms.getUpcomingDeadlines(cleanVal, true);
+    if (testRes.isStale) {
+        return sendMessage(chatId, '⚠️ <b>Не удалось подтвердить подключение к LMS. Попробуйте позже.</b>\n\n' +
+            lms.formatLmsDeadlinesMessage(testRes, isGauharUser), {
+            reply_markup: getMainKeyboard(chatId),
+            disable_web_page_preview: true
+        });
+    }
     if (testRes.ok) {
         await lms.saveUserLmsSession(chatId, testRes.calendarUrl || cleanVal);
         let sourceHost = 'lms.astanait.edu.kz';
@@ -2687,11 +2712,11 @@ async function executeSetLms(chatId, val, isGauharUser) {
             ? `🎉 <b>Гаухар, Moodle LMS успешно подключен!</b> 🧠✨\n` +
             `🌐 <b>Источник:</b> <code>${sourceHost}</code>\n` +
             `Найдено активных дедлайнов: <b>${testRes.quizzesCount}</b>\n\n` +
-            `✅ Сгенерирован вечный токен: куки больше обновлять не нужно! Бот будет присылать напоминания каждое утро в 08:00 и за 1 час до дедлайна лично тебе.\n\n`
+            `✅ ${isUrl ? 'Подключён вечный токен' : 'Сгенерирован вечный токен'}: куки больше обновлять не нужно! Бот будет присылать напоминания каждое утро в 08:00 и за 1 час до дедлайна лично тебе.\n\n`
             : `🎉 <b>Moodle LMS успешно подключен!</b>\n` +
             `🌐 <b>Источник:</b> <code>${sourceHost}</code>\n` +
             `Найдено активных дедлайнов: <b>${testRes.quizzesCount}</b>\n\n` +
-            `✅ Сгенерирован вечный токен календаря: сессия не истечет через 20 минут. Напоминания включены!\n\n`;
+            `✅ ${isUrl ? 'Подключён вечный токен календаря' : 'Сгенерирован вечный токен календаря'}: сессия не истечет через 20 минут. Напоминания включены!\n\n`;
 
         return sendMessage(chatId, successNote + lms.formatLmsDeadlinesMessage(testRes, isGauharUser), {
             reply_markup: getMainKeyboard(chatId),
@@ -2769,6 +2794,13 @@ async function handleMessage(msg) {
     let botUserLower = '';
 
     let text = String(msg.text).trim().slice(0, 4096);
+
+    if (process.env.MYDU_SCHEDULE_TEST_ENABLED === 'true') {
+        const reply = handleMyDuScheduleCommand(text, chatType === 'private' ? chatId : null);
+        if (reply !== null) {
+            return reply ? sendMessage(chatId, reply.text, reply.options) : undefined;
+        }
+    }
 
     if (isGroup) {
         botInfo = await getBotInfo();
@@ -4148,6 +4180,10 @@ function dispatchUpdate(state, update) {
 
 async function pollUpdates(state) {
     const { signal } = state.controller;
+    const configuredTimeout = Number(process.env.TELEGRAM_POLL_TIMEOUT_SECONDS);
+    const pollTimeout = Number.isInteger(configuredTimeout) && configuredTimeout >= 1 && configuredTimeout <= 30
+        ? configuredTimeout
+        : 30;
     let offset = 0;
     let backoff = 1000;
     let webhookRemoved = false;
@@ -4165,9 +4201,9 @@ async function pollUpdates(state) {
             }
             const updates = await callTelegram('getUpdates', {
                 offset,
-                timeout: 30,
+                timeout: pollTimeout,
                 allowed_updates: ['message', 'callback_query']
-            }, { timeoutMs: 40000, signal });
+            }, { timeoutMs: (pollTimeout + 10) * 1000, signal });
             backoff = 1000;
             conflicts = 0;
             for (const update of updates || []) {

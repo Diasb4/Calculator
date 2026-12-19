@@ -29,6 +29,7 @@ const lmsCompletedEventsMemory = new BoundedMap(5000);
 const lmsCacheMemory = new BoundedMap(2000); // cacheKey -> { timestamp, data }
 const lmsLastSuccessfulSnapshot = new BoundedMap(2000); // cacheKey -> { timestamp, data }
 const LMS_CACHE_TTL_MS = 60 * 1000; // 60 секунд SWR
+const LMS_CALENDAR_TIMEOUT_MS = 15000;
 
 /**
  * Вычислить дату конца текущей недели (Воскресенье 23:59:59.999 по времени Астаны UTC+5)
@@ -575,23 +576,35 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         }
     }
 
+    function calendarFallback(error, diagnostic) {
+        console.warn('LMS calendar update failed:', diagnostic);
+        const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
+        if (snap) {
+            return {
+                ...JSON.parse(JSON.stringify(snap.data)),
+                isStale: true,
+                staleTimestamp: snap.timestamp,
+                staleReason: error
+            };
+        }
+        return { ok: false, error };
+    }
+
     // Если передан не URL, а кука MoodleSession — генерируем постоянный URL
     if (!calendarUrl.startsWith('http://') && !calendarUrl.startsWith('https://') && !calendarUrl.startsWith('webcal://')) {
         const cleanCookie = calendarUrl.replace(/^MoodleSession=/i, '').trim();
         if (!/^[a-zA-Z0-9_\-]{16,128}$/.test(cleanCookie)) {
             return { ok: false, error: 'Некорректный формат сессии MoodleSession' };
         }
-        const genRes = await generatePermanentCalendarUrl(calendarUrl);
+        let genRes;
+        try {
+            genRes = await generatePermanentCalendarUrl(calendarUrl);
+        } catch (err) {
+            return calendarFallback('Не удалось получить ссылку на календарь LMS.', safeErrorLabel(err.cause || err));
+        }
         if (!genRes.ok) {
-            if (lmsLastSuccessfulSnapshot.has(cacheKey)) {
-                const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
-                return {
-                    ...JSON.parse(JSON.stringify(snap.data)),
-                    isStale: true,
-                    staleTimestamp: snap.timestamp
-                };
-            }
-            return genRes;
+            if (genRes.sessionExpired) return genRes;
+            return calendarFallback(genRes.error, 'calendar_url_generation_failed');
         }
         calendarUrl = genRes.calendarUrl;
     } else {
@@ -614,7 +627,7 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
             },
             redirect: 'error',
             dispatcher: publicDispatcher,
-            signal: AbortSignal.timeout(5000)
+            signal: AbortSignal.timeout(LMS_CALENDAR_TIMEOUT_MS)
         });
 
         if (res.status === 403 || res.status === 401) {
@@ -622,28 +635,12 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
         }
 
         if (!res.ok) {
-            if (lmsLastSuccessfulSnapshot.has(cacheKey)) {
-                const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
-                return {
-                    ...JSON.parse(JSON.stringify(snap.data)),
-                    isStale: true,
-                    staleTimestamp: snap.timestamp
-                };
-            }
-            return { ok: false, error: `LMS server returned status ${res.status}` };
+            return calendarFallback(`LMS ответил с кодом HTTP ${res.status}.`, `upstream_${res.status}`);
         }
 
         const icalText = await readTextLimited(res);
         if (!icalText.includes('BEGIN:VCALENDAR')) {
-            if (lmsLastSuccessfulSnapshot.has(cacheKey)) {
-                const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
-                return {
-                    ...JSON.parse(JSON.stringify(snap.data)),
-                    isStale: true,
-                    staleTimestamp: snap.timestamp
-                };
-            }
-            return { ok: false, error: 'Ответ сервера не является iCalendar' };
+            return calendarFallback('LMS вернул ответ в формате, отличном от iCalendar.', 'invalid_calendar');
         }
 
         const allEvents = parseIcalEvents(icalText);
@@ -668,15 +665,11 @@ async function getUpcomingDeadlines(sessionOrUrl, forceRefresh = false) {
 
         return JSON.parse(JSON.stringify(data));
     } catch (err) {
-        if (lmsLastSuccessfulSnapshot.has(cacheKey)) {
-            const snap = lmsLastSuccessfulSnapshot.get(cacheKey);
-            return {
-                ...JSON.parse(JSON.stringify(snap.data)),
-                isStale: true,
-                staleTimestamp: snap.timestamp
-            };
-        }
-        return { ok: false, error: 'Не удалось загрузить дедлайны LMS. Попробуйте позже.' };
+        const diagnostic = safeErrorLabel(err.cause || err);
+        const error = ['timeout', 'ETIMEDOUT'].includes(diagnostic)
+            ? `LMS не ответил в течение ${LMS_CALENDAR_TIMEOUT_MS / 1000} секунд.`
+            : 'Не удалось загрузить календарь LMS.';
+        return calendarFallback(error, diagnostic);
     }
 }
 
@@ -739,7 +732,8 @@ function formatLmsDeadlinesMessage(result, isGauharUser = false, showCompletedOn
         const timeStr = result.staleTimestamp
             ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Almaty', hour: '2-digit', minute: '2-digit' }).format(new Date(result.staleTimestamp))
             : 'недавно';
-        staleBanner = `⚠️ <i>Сервер LMS сейчас перегружен. Показана сохранённая копия дедлайнов от ${timeStr} 📦</i>\n\n`;
+        const reason = esc(result.staleReason || 'Не удалось обновить календарь LMS.');
+        staleBanner = `⚠️ <i>${reason} Показана сохранённая копия дедлайнов от ${timeStr} 📦</i>\n\n`;
     }
 
     if (showCompletedOnly) {

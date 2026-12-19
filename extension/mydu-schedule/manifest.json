@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "GradeMaster — импорт расписания My DU",
+  "version": "0.4.1",
+  "description": "Копирует расписание из открытой вкладки My DU для тестового бота GradeMaster.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {
+    "default_title": "Импорт расписания My DU",
+    "default_popup": "popup.html"
+  }
+}
