@@ -5,7 +5,7 @@ const translations = {
     "ru": {
         "theme_light": "Тема: светлая",
         "theme_dark": "Тема: тёмная",
-        "home_bot_description": "Оценки и напоминания о дедлайнах Moodle и квизах AITU Learn в Telegram",
+        "home_bot_description": "Рассчитайте итоговую оценку, GPA и шансы на стипендию в Telegram",
         "show_study_tip": "Показать совет",
         "tracker_forecast_heading": "Прогноз стипендии",
         "tracker_coverage": "Данные учтены по {ready} из {total} предметов",
@@ -774,7 +774,7 @@ const translations = {
     "kk": {
         "theme_light": "Тақырып: ашық",
         "theme_dark": "Тақырып: күңгірт",
-        "home_bot_description": "Telegram-да бағаларды есептеу және Moodle дедлайндары мен AITU Learn тесттері туралы еске салу",
+        "home_bot_description": "Telegram-да қорытынды бағаңызды, GPA көрсеткішіңізді және шәкіртақы алу мүмкіндігіңізді есептеңіз",
         "show_study_tip": "Кеңес көрсету",
         "tracker_forecast_heading": "Шәкіртақы болжамы",
         "tracker_coverage": "Дерегі ескерілген пәндер: {total} пәннің {ready}-і",
@@ -1543,7 +1543,7 @@ const translations = {
     "en": {
         "theme_light": "Theme: light",
         "theme_dark": "Theme: dark",
-        "home_bot_description": "Calculate grades and get Moodle deadline and AITU Learn quiz reminders in Telegram",
+        "home_bot_description": "Calculate your final grade, GPA and scholarship chances in Telegram",
         "show_study_tip": "Show a study tip",
         "tracker_forecast_heading": "Scholarship forecast",
         "tracker_coverage": "Courses included: {ready} of {total}",

@@ -51,14 +51,13 @@ test('translations: every language defines regterm_invalid', () => {
     assert.equal([...source.matchAll(/"regterm_invalid":/g)].length, 3);
 });
 
-test('docs: README reflects Node 22 and the real subscriber limits', () => {
+test('docs: both README files list Node 22 and current bot capabilities', () => {
     const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
     assert.match(readme, /node-%3E%3D22/);
     assert.doesNotMatch(readme, /api\/stats\/index\.js/);
     const botReadme = fs.readFileSync(path.join(root, 'api', 'bot', 'README.md'), 'utf8');
-    assert.match(botReadme, /70/);
-    assert.match(botReadme, /200/);
-    assert.doesNotMatch(botReadme, /MAX_SUBSCRIBERS_LIMIT\s*=\s*60/);
+    assert.match(botReadme, /Node.js.*22/);
+    assert.doesNotMatch(botReadme, /MAX_SUBSCRIBERS_LIMIT|\/set_cookie|\/quizzes/);
 });
 
 test('parity: bot templates calculator validates weights and computes weighted total', () => {

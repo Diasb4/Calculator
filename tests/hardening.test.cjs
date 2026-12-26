@@ -1,8 +1,5 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-
-const util = require('../api/_lib/util.js');
 const telegram = require('../api/_lib/telegram.js');
 
 async function withEnv(vars, fn) {
@@ -45,39 +42,6 @@ function mockRes() {
     };
     return res;
 }
-
-test('sealSecret/openSecret: AES-GCM round-trip, tamper detection, legacy plaintext and key validation', async () => {
-    const key32 = crypto.randomBytes(32).toString('base64');
-    await withEnv({ SESSION_ENC_KEY: key32 }, () => {
-        const sealed = util.sealSecret('sessionid_abc123');
-        assert.match(sealed, /^enc:v1:/);
-        assert.notEqual(sealed, util.sealSecret('sessionid_abc123'), 'a fresh IV must make every seal unique');
-        assert.equal(util.openSecret(sealed), 'sessionid_abc123');
-
-        const parts = sealed.split(':');
-        const ciphertext = Buffer.from(parts[4], 'base64url');
-        ciphertext[0] ^= 1;
-        parts[4] = ciphertext.toString('base64url');
-        assert.equal(util.openSecret(parts.join(':')), null, 'tampered ciphertext must not decrypt');
-
-        assert.equal(util.openSecret('legacy_plain_session'), 'legacy_plain_session');
-    });
-
-    await withEnv({ SESSION_ENC_KEY: crypto.randomBytes(32).toString('base64') }, () => {
-        const sealedElsewhere = util.sealSecret('x');
-        process.env.SESSION_ENC_KEY = key32;
-        assert.equal(util.openSecret(sealedElsewhere), null, 'a different key must not decrypt');
-    });
-
-    await withEnv({ SESSION_ENC_KEY: undefined }, () => {
-        assert.equal(util.sealSecret('plain'), 'plain');
-        assert.equal(util.openSecret(`enc:v1:${'A'.repeat(16)}:${'A'.repeat(22)}:AAAA`), null, 'sealed data without a key is unreadable');
-    });
-
-    await withEnv({ SESSION_ENC_KEY: crypto.randomBytes(16).toString('base64') }, () => {
-        assert.throws(() => util.sealSecret('plain'), /SESSION_ENC_KEY must be 32 bytes base64/);
-    });
-});
 
 test('splitMessage: chunks stay within the limit and lose no content', () => {
     const lines = Array.from({ length: 700 }, (_, i) => `строка ${i} ${'x'.repeat(i % 40)}`).join('\n');
@@ -144,59 +108,34 @@ test('webhook: refused in long-polling mode and fails closed in production witho
     assert.equal(calls, 0, 'a refused update must not reach the handlers');
 });
 
-test('cron: a failed send is retried next run; a chat that blocked the bot is unsubscribed', async () => {
+test('cron keeps snapshots and retries an undelivered admin report without contacting students', async t => {
     const cron = require('../api/cron.js');
-    const aitu = require('../api/bot/aitu.js');
-    const chatId = '70001';
-    const alertKey = `1h:${chatId}:course-v1:AITU+CLOUD:block_1`;
-    const context = { isMorningWindow: false, isEveningWindow: false, forceSend: false, todayStr: '2026-01-01', adminChatIds: [] };
-    const originalGetQuizzes = aitu.getUpcomingQuizzes;
-
-    aitu.getUpcomingQuizzes = async () => ({
-        ok: true,
-        quizzes: [{
-            courseId: 'course-v1:AITU+CLOUD',
-            courseName: 'Cloud Technologies',
-            title: 'Quiz 1',
-            blockId: 'block_1',
-            link: 'https://learn.astanait.edu.kz/courses/x/jump_to/block_1',
-            dueDate: new Date(Date.now() + 50 * 60 * 1000).toISOString(),
-            diffMinutes: 50,
-            diffHours: 0.8,
-            diffDays: 0,
-            isPast: false,
-            isCriticalHour: true
-        }]
-    });
-
-    try {
-        await withEnv({ TELEGRAM_BOT_TOKEN: '1:test', ADMIN_CHAT_ID: '1' }, async () => {
-            cron.clearSentAlertsMemory();
-            await aitu.saveUserSession(chatId, 'sessionid_70001_abcdefgh');
-
-            let sends = 0;
-            await withFetch(async () => {
-                sends++;
-                return jsonReply({ ok: false, error_code: 500, description: 'Internal Server Error' });
-            }, async () => {
-                const result = await cron.processUserQuizzes(chatId, context);
-                assert.equal(result.criticalSent, 0);
-                assert.equal(sends, 3, 'a 5xx is retried before giving up');
-                assert.equal(await cron.hasAlertBeenSent(alertKey), false, 'an undelivered alert must not be marked as sent');
-            });
-
-            await withFetch(async () => jsonReply({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }), async () => {
-                const result = await cron.processUserQuizzes(chatId, context);
-                assert.equal(result.gone, true);
-                assert.equal(await cron.hasAlertBeenSent(alertKey), false);
-                assert.ok(!(await aitu.getAllQuizUsers()).includes(chatId), 'blocked chat must be unsubscribed');
-            });
+    const engine = require('../api/stats/engine.js');
+    t.mock.method(engine, 'getKvBackend', () => null);
+    const snapshot = t.mock.method(engine, 'saveDailySnapshot', async () => {});
+    t.mock.method(engine, 'getStatsSummary', async () => ({
+        dauYesterday: 10, calcsYesterday: 21, totalUsers: 100, totalCalcs: 350
+    }));
+    const kv = t.mock.method(engine, 'kvCommand', async () => null);
+    const deliveries = [];
+    await withEnv({ ADMIN_CHAT_ID: '87654', TELEGRAM_BOT_TOKEN: '123:fixture' }, async () => {
+        await withFetch(async (url, opts) => {
+            deliveries.push({ url, body: JSON.parse(opts.body) });
+            return deliveries.length === 1 ? jsonReply({ ok: false, error_code: 400 }) : jsonReply({ ok: true });
+        }, async () => {
+            const now = new Date('2026-12-27T03:00:00Z');
+            assert.equal((await cron.runCron({ now })).dailySent, 0);
+            assert.equal((await cron.runCron({ now })).dailySent, 1);
+            assert.equal((await cron.runCron({ now })).dailySent, 0);
+            assert.equal((await cron.runCron({ now: new Date('2026-12-28T15:00:00Z') })).dailySent, 0);
         });
-    } finally {
-        aitu.getUpcomingQuizzes = originalGetQuizzes;
-        cron.clearSentAlertsMemory();
-        await aitu.deleteUserSession(chatId);
-    }
+    });
+    assert.equal(snapshot.mock.calls[0].arguments[0], '2026-12-26');
+    assert.equal(snapshot.mock.calls[3].arguments[0], '2026-12-27');
+    assert.equal(deliveries.length, 2);
+    assert.ok(deliveries.every(d => d.body.chat_id === '87654' && d.url.endsWith('/sendMessage')));
+    assert.ok(kv.mock.calls.every(c => c.arguments[0][1] === 'gm:alert:admin_stats:87654:2026-12-27'));
+    assert.equal(kv.mock.calls.filter(c => c.arguments[0][0] === 'SET').length, 1);
 });
 
 test('server.js: serves only the public site and rejects oversized bodies', async () => {
@@ -208,9 +147,10 @@ test('server.js: serves only the public site and rejects oversized bodies', asyn
             assert.equal((await fetch(base + path)).status, 404, path);
         }
 
-        const apiSource = await fetch(`${base}/api/bot/aitu.js`);
+        const apiSource = await fetch(`${base}/api/bot/index.js`);
         assert.equal(apiSource.status, 404);
         assert.equal((await apiSource.json()).ok, false);
+        assert.equal((await fetch(`${base}/api/quizzes`)).status, 404);
 
         const page = await fetch(`${base}/index.html`);
         assert.equal(page.status, 200);

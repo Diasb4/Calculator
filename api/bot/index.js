@@ -3,17 +3,16 @@
 // Полноценная замена веб-сайта GradeMaster прямо в Telegram.
 // Работает и как Vercel Serverless Webhook (/api/bot), и как локальный Long-Polling скрипт.
 
-const aitu = require('./aitu.js');
-const lms = require('./lms.js');
 const lmsGrades = require('./lms_grades.js');
 const { MYDU_SCHEDULE_BUTTON, handleMyDuScheduleCommand, handleMyDuScheduleCallback } = require('./mydu-schedule.js');
 const statsEngine = require('../stats/engine.js');
 const { setTimeout: delay } = require('node:timers/promises');
-const { safeCompare, getBotToken, getAdminChatIds, isProduction, esc, BoundedMap } = require('../_lib/util.js');
-const { callTelegram, sendText, TelegramError } = require('../_lib/telegram.js');
+const { safeCompare, getBotToken, getAdminChatIds, isGauhar, esc, BoundedMap } = require('../_lib/util.js');
+const { callTelegram, sendText, isChatGoneError, TelegramError } = require('../_lib/telegram.js');
 const { getBotSupportResponse } = require('../_lib/support.js');
 const { protectApi } = require('../_lib/security.js');
 const { claimTelegramUpdate } = require('../_lib/replay.js');
+const { ensureRetiredKeysRemoved } = require('../_lib/retired-keys.js');
 
 const WEBAPP_URL = process.env.WEBAPP_URL || 'https://calculator-not-404.vercel.app';
 
@@ -100,14 +99,7 @@ async function removeBotUser(chatId) {
     }
 }
 
-/**
- * Получение полного объединенного списка пользователей для рассылки:
- * 1. Redis gm:all_users
- * 2. In-memory activeUsers
- * 3. Подписчики LMS Moodle (gm:lms_subscribers)
- * 4. Подписчики квизов Learn (gm:quiz_subscribers)
- * 5. Администраторы
- */
+// Рассылка охватывает зарегистрированные чаты, пользователей в памяти и администраторов.
 async function getAllBotUsers() {
     const users = new Set(activeUsers);
 
@@ -124,28 +116,6 @@ async function getAllBotUsers() {
         console.warn('getAllBotUsers Redis warning:', err.message);
     }
 
-    try {
-        if (typeof lms.getAllLmsUsers === 'function') {
-            const lmsUsers = await lms.getAllLmsUsers();
-            if (Array.isArray(lmsUsers)) {
-                for (const u of lmsUsers) if (u) users.add(String(u).trim());
-            }
-        }
-    } catch (err) {
-        console.warn('getAllBotUsers lms warning:', err.message);
-    }
-
-    try {
-        if (typeof aitu.getAllQuizUsers === 'function') {
-            const quizUsers = await aitu.getAllQuizUsers();
-            if (Array.isArray(quizUsers)) {
-                for (const u of quizUsers) if (u) users.add(String(u).trim());
-            }
-        }
-    } catch (err) {
-        console.warn('getAllBotUsers quiz warning:', err.message);
-    }
-
     for (const adm of getAdminChatIds()) {
         if (adm) users.add(String(adm).trim());
     }
@@ -155,7 +125,6 @@ async function getAllBotUsers() {
 
 // Хранилище таймаута на сообщения пользователей (1 сообщение в 5 минут для NLP и фидбека)
 const userRateLimits = new BoundedMap(10000); // chatId -> timestamp
-const userCourseListMemory = new BoundedMap(5000); // chatId + '_lms' / '_learn' -> Array<courseName>
 const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000; // 5 минут
 
 function checkRateLimit(chatId) {
@@ -193,10 +162,6 @@ function getSession(chatId) {
     const session = userSessions.get(id);
     session.lastActive = Date.now();
     return session;
-}
-
-function clearSession(chatId) {
-    userSessions.delete(String(chatId));
 }
 
 /**
@@ -333,20 +298,7 @@ function getMainKeyboard(chatId) {
     }
 
     if (isUserAdmin) {
-        keyboard.unshift(
-            [{ text: 'Панель Администратора' }, { text: '📝 Квизы AITU' }, { text: '📚 Дедлайны LMS' }]
-        );
-    } else {
-        const strId = String(chatId);
-        const hasAitu = Boolean(chatId && aitu._userSessionsMemory && aitu._userSessionsMemory.has(strId));
-        const hasLms = Boolean(chatId && lms._lmsUserSessionsMemory && lms._lmsUserSessionsMemory.has(strId));
-        if (hasAitu && hasLms) {
-            keyboard.unshift([{ text: '📝 Мои квизы AITU' }, { text: '📚 Дедлайны LMS' }]);
-        } else if (hasAitu) {
-            keyboard.unshift([{ text: '📝 Мои квизы AITU' }]);
-        } else if (hasLms) {
-            keyboard.unshift([{ text: '📚 Дедлайны LMS' }]);
-        }
+        keyboard.unshift([{ text: 'Панель Администратора' }]);
     }
 
     return {
@@ -1384,52 +1336,7 @@ function getFoolproofHelpText(isGauharUser = false) {
         `• <code>/templates 30:85, 30:90, 40:80</code> (Вес:Балл, сумма весов 100%)\n\n` +
         `🔄 <b>Конвертер оценок:</b>\n` +
         `• <code>/convert 87</code> — перевод процента в букву и GPA\n\n` +
-        `🍪 <b>Дедлайны и квизы:</b>\n` +
-        `• <code>/lms</code> — дедлайны Moodle LMS\n` +
-        `• <code>/quizzes</code> — тесты AITU Learn\n` +
-        `• <code>/cookie</code> — как подключить напоминания\n\n` +
         `💬 <b>Поддержка:</b> кнопка «Отзыв / Поддержка» в меню или <code>/support</code> / <code>/donate</code>.`;
-}
-
-function getCookieGuideText(isGauharUser = false) {
-    const gauharHeader = isGauharUser
-        ? `🍪 <b>Пошаговый гайд по кукам специально для Гаухар:</b> 🧠✨\n` +
-        `<i>(Гаухар, сохрани этот пост в «Избранное», чтобы не спрашивать разработчика через 5 минут!)</i> 😉\n\n`
-        : `🍪 <b>Как подключить куки и напоминания (с телефона и ПК):</b>\n\n`;
-
-    return gauharHeader +
-        `Бот GradeMaster собирает дедлайны из двух платформ AITU:\n` +
-        `1️⃣ <b>Moodle LMS</b> (все лабы, домашки, проекты — 90% всех заданий!)\n` +
-        `2️⃣ <b>AITU Learn</b> (еженедельные онлайн-квизы и тесты курсов)\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `📱 <b>Инструкция с телефона (без ПК и F12):</b>\n\n` +
-        `🟢 <b>1. Moodle LMS (лабы и задания — делается за 15 секунд):</b>\n` +
-        `<i>(Работает на iPhone и Android в обычном браузере Safari/Chrome/Яндекс)</i>\n` +
-        `1. Перейдите по прямой ссылке: <a href="https://lms.astanait.edu.kz/calendar/export.php">Экспорт календаря Moodle</a> (войдите, если потребуется).\n` +
-        `2. В параметрах выберите:\n` +
-        `   • Какие события: <b>«Все события»</b>\n` +
-        `   • За какой период: <b>«Недавние и предстоящие»</b>\n` +
-        `3. Нажмите синюю кнопку <b>«Получить URL календаря» (Get calendar URL)</b>.\n` +
-        `4. Зажмите пальцем появившуюся ссылку и выберите <b>«Скопировать»</b> (она выглядит как <code>https://lms.astanait.edu.kz/calendar/export_execute.php?...</code>).\n` +
-        `5. Отправьте эту ссылку боту:\n` +
-        `👉 <code>/set_lms ВАША_ССЫЛКА_ИЗ_LMS</code>\n` +
-        `<i>✨ Готово! Токен календаря постоянный — сессия никогда не истекает!</i>\n\n` +
-        `🔵 <b>2. AITU Learn (квизы курсов):</b>\n` +
-        `<i>(Для квизов нужен параметр <code>sessionid</code>)</i>\n` +
-        `• <b>На Android:</b> установите бесплатный браузер с поддержкой расширений (например, <b>Kiwi Browser</b> или <b>Яндекс Браузер</b>) → установите расширение <b>Cookie-Editor</b> из Chrome Web Store → войдите на <a href="https://learn.astanait.edu.kz/">learn.astanait.edu.kz</a> → откройте расширение в меню (три точки) → найдите строку <code>sessionid</code> и скопируйте.\n` +
-        `• <b>На iPhone (iOS):</b> проще всего 1 раз открыть сайт с любого ПК/ноутбука или использовать бесплатное приложение <b>Inspect Browser</b> / <b>Web Inspector</b> из App Store.\n` +
-        `• Отправьте скопированный ключ боту:\n` +
-        `👉 <code>/set_cookie ВАШ_SESSIONID</code>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `💻 <b>Инструкция с компьютера (через F12):</b>\n` +
-        `1. <b>AITU Learn:</b> войдите на <a href="https://learn.astanait.edu.kz/">learn.astanait.edu.kz</a> → нажмите <b>F12</b> → вкладка <b>Application</b> (в Firefox: <b>«Память» / «Storage»</b>) → слева <b>Cookies</b> → <code>https://learn.astanait.edu.kz</code> → скопируйте значение строки <code>sessionid</code> → отправьте: <code>/set_cookie ВАШ_SESSIONID</code>\n` +
-        `2. <b>Moodle LMS:</b> войдите на <a href="https://lms.astanait.edu.kz/">lms.astanait.edu.kz</a> → <b>F12</b> → <b>Application</b> → <b>Cookies</b> → скопируйте <code>MoodleSession</code> → отправьте: <code>/set_lms ВАШ_MOODLESESSION</code> (или используйте экспорт календаря выше).\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `🔔 <b>Что вы получите:</b>\n` +
-        `• Экстренный сигнал тревоги с кнопкой сдачи <b>за 1 час до дедлайна</b> ⏰\n` +
-        `• Утреннюю сводку в 08:00 по всем горящим заданиям на 3 дня ☀️\n` +
-        `• Кнопки быстрого просмотра в главном меню бота 📱\n\n` +
-        `🔒 <i>Ваши данные изолированы и хранятся в защищённом виде. Отключить напоминания можно в любой момент командами <code>/logout</code> (для Learn) и <code>/del_lms</code> (для LMS).</i>`;
 }
 
 // Админ-панель (только для ADMIN_CHAT_ID)
@@ -1447,31 +1354,11 @@ async function handleAdminPanel(chatId, messageId = null) {
     const kvLabel = kvBackend === 'redis'
         ? (kvReady ? '🟢 Redis (connected)' : '🟡 Redis (connecting)')
         : (kvBackend === 'upstash' ? '🟢 Upstash REST' : '🟡 In-Memory');
-    const hasEncKey = Buffer.from(process.env.SESSION_ENC_KEY || '', 'base64').length === 32;
     const hasIngest = Boolean((process.env.ANALYTICS_INGEST_TOKEN || '').trim());
     const hasTipJarBot = process.env.TIP_JAR_BOT_ENABLED === 'true';
     const uptimeMin = Math.floor(process.uptime() / 60);
     const uptimeStr = uptimeMin >= 60 ? `${Math.floor(uptimeMin / 60)}ч ${uptimeMin % 60}м` : `${uptimeMin}м`;
 
-    const storedSession = await aitu.getStoredSession(chatId);
-    const hasAitu = Boolean(storedSession);
-    const storedLms = await lms.getUserLmsSession(chatId);
-    const hasLms = Boolean(storedLms);
-
-    let quizUsersCount = 0;
-    try {
-        const qUsers = await aitu.getAllQuizUsers();
-        quizUsersCount = qUsers.length;
-    } catch { }
-
-    let lmsUsersCount = 0;
-    try {
-        const lUsers = await lms.getAllLmsUsers();
-        lmsUsersCount = lUsers.length;
-    } catch { }
-
-    const quizLimit = aitu.MAX_SUBSCRIBERS_LIMIT || 70;
-    const lmsLimit = lms.MAX_SUBSCRIBERS_LIMIT || 200;
     let allBotUsersCount = activeUsers.size;
     try {
         const allU = await getAllBotUsers();
@@ -1483,13 +1370,9 @@ async function handleAdminPanel(chatId, messageId = null) {
         `• Режим: <b>${isPolling ? 'Long Polling (VPS)' : 'Webhook'}</b> | Аптайм: <code>${uptimeStr}</code>\n` +
         `• База: ${kvLabel} | Крон: ${hasCron ? '🟢 Активен' : '⚪ Выкл'}\n` +
         `• <code>TELEGRAM_BOT_TOKEN</code>: ${hasBotToken ? '✅ Настроен' : '❌ Не задан'}\n` +
-        `• Шифрование (AES-GCM): ${hasEncKey ? '✅ Вкл' : '⚠️ Нет ключа'}\n` +
         `• Приём веб-аналитики: ${hasIngest ? '✅ Настроен' : '⚪ Не задан'}\n` +
         `• Tip Jar в боте: ${hasTipJarBot ? '✅ Вкл' : '⚪ Выкл'}\n\n` +
-        `👥 <b>Аудитория и подписки:</b>\n` +
-        `• Пользователей бота в базе: <b>${allBotUsersCount}</b>\n` +
-        `• Квизы Learn: <b>${quizUsersCount} / ${quizLimit}</b> (админ: ${hasAitu ? '✅' : '⚪'})\n` +
-        `• Дедлайны LMS: <b>${lmsUsersCount} / ${lmsLimit}</b> (админ: ${hasLms ? '✅' : '⚪'})\n\n` +
+        `👥 Пользователей бота в базе: <b>${allBotUsersCount}</b>\n\n` +
         `🛠 <b>Команды:</b> <code>/stats</code> • <code>/broadcast &lt;текст&gt;</code> • <code>/reply &lt;id&gt; &lt;текст&gt;</code> • <code>/status</code>`;
 
     const inlineRows = [
@@ -1500,14 +1383,6 @@ async function handleAdminPanel(chatId, messageId = null) {
         [
             { text: '📅 Снимки (7 дн.)', callback_data: 'adm_snapshots' },
             { text: '🔄 Обновить', callback_data: 'adm_panel' }
-        ],
-        [
-            { text: '📝 Квизы Learn', callback_data: 'adm_quizzes' },
-            { text: '📚 Дедлайны LMS', callback_data: 'adm_lms' }
-        ],
-        [
-            { text: '🚨 Тест 1ч', callback_data: 'adm_test_1h' },
-            { text: '🔔 Тест крона', callback_data: 'adm_cron' }
         ]
     ];
 
@@ -1526,214 +1401,6 @@ async function handleAdminPanel(chatId, messageId = null) {
         return editMessageText(chatId, messageId, adminMsg, { reply_markup: inlineKeyboard });
     }
     return sendMessage(chatId, adminMsg, { reply_markup: inlineKeyboard });
-}
-
-function getLmsSessionKeyboard(result, mode = 'week') {
-    const inline_keyboard = [];
-    if (mode === 'week' || mode === 'active') {
-        const activeItems = (result && result.academicEvents) ? result.academicEvents : (result?.quizzes || []);
-        inline_keyboard.push([
-            { text: '🗓 Весь семестр', callback_data: 'lms_view_all' },
-            { text: '🔍 По предметам', callback_data: 'lms_courses_menu' }
-        ]);
-        if (activeItems.length > 0) {
-            inline_keyboard.push([
-                { text: '✅ Отметить сданное', callback_data: 'lms_mark_menu' }
-            ]);
-        }
-        if (result && result.completedCount > 0) {
-            inline_keyboard.push([
-                { text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'lms_show_completed' }
-            ]);
-        }
-        inline_keyboard.push([
-            { text: '🔄 Обновить дедлайны', callback_data: 'user_lms_refresh' },
-            { text: '🚪 Отключить LMS', callback_data: 'user_lms_logout' }
-        ]);
-    } else if (mode === 'all') {
-        const activeItems = (result && result.academicEvents) ? result.academicEvents : (result?.quizzes || []);
-        inline_keyboard.push([
-            { text: '◀️ Только эта неделя', callback_data: 'lms_view_week' },
-            { text: '🔍 По предметам', callback_data: 'lms_courses_menu' }
-        ]);
-        if (activeItems.length > 0) {
-            inline_keyboard.push([
-                { text: '✅ Отметить сданное', callback_data: 'lms_mark_menu' }
-            ]);
-        }
-        if (result && result.completedCount > 0) {
-            inline_keyboard.push([
-                { text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'lms_show_completed' }
-            ]);
-        }
-        inline_keyboard.push([
-            { text: '🔄 Обновить дедлайны', callback_data: 'user_lms_refresh' },
-            { text: '🚪 Отключить LMS', callback_data: 'user_lms_logout' }
-        ]);
-    } else if (mode === 'course') {
-        inline_keyboard.push([
-            { text: '◀️ Назад к неделе', callback_data: 'lms_view_week' },
-            { text: '🗓 Весь семестр', callback_data: 'lms_view_all' }
-        ]);
-        inline_keyboard.push([
-            { text: '🔍 Другой предмет', callback_data: 'lms_courses_menu' }
-        ]);
-    } else if (mode === 'completed') {
-        inline_keyboard.push([
-            { text: '◀️ Вернуться к активным', callback_data: 'user_lms_refresh' }
-        ]);
-        inline_keyboard.push([
-            { text: '🚪 Отключить LMS', callback_data: 'user_lms_logout' }
-        ]);
-    }
-    return { inline_keyboard };
-}
-
-function getLearnSessionKeyboard(result, mode = 'week') {
-    const inline_keyboard = [];
-    if (mode === 'week' || mode === 'active') {
-        const activeItems = (result && result.activeQuizzes) ? result.activeQuizzes : (result?.quizzes || []).filter(q => !q.isPast && !q.isCompleted);
-        inline_keyboard.push([
-            { text: '🗓 Весь семестр', callback_data: 'learn_view_all' },
-            { text: '🔍 По предметам', callback_data: 'learn_courses_menu' }
-        ]);
-        if (activeItems.length > 0) {
-            inline_keyboard.push([
-                { text: '✅ Отметить сданное', callback_data: 'learn_mark_menu' }
-            ]);
-        }
-        if (result && result.completedCount > 0) {
-            inline_keyboard.push([
-                { text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'learn_show_completed' }
-            ]);
-        }
-        inline_keyboard.push([
-            { text: '🔄 Обновить', callback_data: 'user_quizzes_refresh' },
-            { text: '🚪 Отключить сессию', callback_data: 'user_logout' }
-        ]);
-    } else if (mode === 'all') {
-        const activeItems = (result && result.activeQuizzes) ? result.activeQuizzes : (result?.quizzes || []).filter(q => !q.isPast && !q.isCompleted);
-        inline_keyboard.push([
-            { text: '◀️ Только эта неделя', callback_data: 'learn_view_week' },
-            { text: '🔍 По предметам', callback_data: 'learn_courses_menu' }
-        ]);
-        if (activeItems.length > 0) {
-            inline_keyboard.push([
-                { text: '✅ Отметить сданное', callback_data: 'learn_mark_menu' }
-            ]);
-        }
-        if (result && result.completedCount > 0) {
-            inline_keyboard.push([
-                { text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'learn_show_completed' }
-            ]);
-        }
-        inline_keyboard.push([
-            { text: '🔄 Обновить', callback_data: 'user_quizzes_refresh' },
-            { text: '🚪 Отключить сессию', callback_data: 'user_logout' }
-        ]);
-    } else if (mode === 'course') {
-        inline_keyboard.push([
-            { text: '◀️ Назад к неделе', callback_data: 'learn_view_week' },
-            { text: '🗓 Весь семестр', callback_data: 'learn_view_all' }
-        ]);
-        inline_keyboard.push([
-            { text: '🔍 Другой предмет', callback_data: 'learn_courses_menu' }
-        ]);
-    } else if (mode === 'completed') {
-        inline_keyboard.push([
-            { text: '◀️ Вернуться к активным', callback_data: 'user_quizzes_refresh' }
-        ]);
-        inline_keyboard.push([
-            { text: '🚪 Отключить сессию', callback_data: 'user_logout' }
-        ]);
-    }
-    return { inline_keyboard };
-}
-
-// Вспомогательные функции построения меню отметки сданного
-function buildLmsMarkMenu(result, isGauharUser = false) {
-    const active = (result && result.activeAcademicEvents)
-        ? result.activeAcademicEvents
-        : (result?.academicEvents ? result.academicEvents.filter(e => !e.isCompleted) : []);
-    if (active.length === 0) {
-        const text = isGauharUser
-            ? `🎉 <b>Гаухар, все задания Moodle LMS отмечены как сданные!</b> 🧠✨\n\nТы всё сдала (или отметила)! Бот не будет доставать тебя напоминаниями по ним 🔕\n\n<i>(Если нужно вернуть задания обратно в дедлайны — нажми «📦 Показать сданные»)</i>`
-            : `🎉 <b>Все задания Moodle LMS отмечены как сданные!</b>\n\nБот исключил их из списка дедлайнов и отключил утренние и экстренные напоминания 🔕\n\n<i>(Если захотите вернуть их в дедлайны — нажмите «📦 Показать сданные»)</i>`;
-        const buttons = [];
-        if (result && result.completedCount > 0) {
-            buttons.push([{ text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'lms_show_completed' }]);
-        }
-        buttons.push([{ text: '◀️ Вернуться к дедлайнам', callback_data: 'user_lms_refresh' }]);
-        return { text, reply_markup: { inline_keyboard: buttons } };
-    }
-
-    const buttons = [];
-    buttons.push([{ text: `✨ Отметить ВСЕ как сданные (${active.length})`, callback_data: 'mark_all_lms' }]);
-    for (const ev of active.slice(0, 15)) {
-        const titleRaw = ev.title || 'Задание';
-        const courseRaw = ev.courseName || '';
-        const shortTitle = titleRaw.length > 25 ? titleRaw.slice(0, 22) + '...' : titleRaw;
-        const shortCourse = courseRaw.length > 15 ? courseRaw.slice(0, 12) + '...' : courseRaw;
-        const label = shortCourse ? `✅ ${shortCourse}: ${shortTitle}` : `✅ ${shortTitle}`;
-        buttons.push([{
-            text: label,
-            callback_data: `mark_lms_${String(ev.id).slice(0, 45)}`
-        }]);
-    }
-    buttons.push([{ text: '◀️ Готово', callback_data: 'user_lms_refresh' }]);
-
-    const text = isGauharUser
-        ? `<b>Гаухар, выбери сданные задания Moodle LMS:</b> 🎓\n\n` +
-        `Нажимай на задания, которые ты уже сдала. Бот исключит их из напоминаний 🔕\n\n` +
-        `💡 <i>Можно нажимать подряд несколько заданий или нажать «✨ Сдать всё». По завершении нажми «Готово».</i>`
-        : `<b>Выберите сданные задания Moodle LMS:</b>\n\n` +
-        `Нажимайте на задания, которые вы уже сдали. Бот исключит их из списка дедлайнов и отключит утренние и экстренные напоминания 🔕\n\n` +
-        `💡 <i>Можно нажимать подряд несколько заданий или нажать «✨ Сдать всё». По завершении нажмите «Готово».</i>`;
-
-    return { text, reply_markup: { inline_keyboard: buttons } };
-}
-
-function buildLearnMarkMenu(result, isGauharUser = false) {
-    const active = (result && result.activeQuizzes)
-        ? result.activeQuizzes
-        : (result?.quizzes ? result.quizzes.filter(q => !q.isPast && !q.isCompleted) : []);
-    if (active.length === 0) {
-        const text = isGauharUser
-            ? `🎉 <b>Гаухар, все квизы AITU Learn отмечены как сданные!</b> 🧠✨\n\nТы всё сдала! Бот не будет доставать тебя напоминаниями по ним 🔕\n\n<i>(Если нужно вернуть квизы обратно — нажми «📦 Показать сданные»)</i>`
-            : `🎉 <b>Все квизы AITU Learn отмечены как сданные!</b>\n\nБот исключил их из списка и отключил звуковые напоминания и утреннюю сводку 🔕\n\n<i>(Если захотите вернуть их — нажмите «📦 Показать сданные»)</i>`;
-        const buttons = [];
-        if (result && result.completedCount > 0) {
-            buttons.push([{ text: `📦 Показать сданные (${result.completedCount})`, callback_data: 'learn_show_completed' }]);
-        }
-        buttons.push([{ text: '◀️ Вернуться к квизам', callback_data: 'user_quizzes_refresh' }]);
-        return { text, reply_markup: { inline_keyboard: buttons } };
-    }
-
-    const buttons = [];
-    buttons.push([{ text: `✨ Отметить ВСЕ как сданные (${active.length})`, callback_data: 'mark_all_lrn' }]);
-    for (const q of active.slice(0, 15)) {
-        const titleRaw = q.title || 'Квиз';
-        const courseRaw = q.courseName || '';
-        const shortTitle = titleRaw.length > 25 ? titleRaw.slice(0, 22) + '...' : titleRaw;
-        const shortCourse = courseRaw.length > 15 ? courseRaw.slice(0, 12) + '...' : courseRaw;
-        const label = shortCourse ? `✅ ${shortCourse}: ${shortTitle}` : `✅ ${shortTitle}`;
-        const qId = q.shortId || q.id || q.blockId;
-        buttons.push([{
-            text: label,
-            callback_data: `mark_lrn_${String(qId).slice(0, 45)}`
-        }]);
-    }
-    buttons.push([{ text: '◀️ Готово', callback_data: 'user_quizzes_refresh' }]);
-
-    const text = isGauharUser
-        ? `<b>Гаухар, выбери пройденные квизы AITU Learn:</b> 🎓\n\n` +
-        `Нажимай на квизы, которые ты уже сдала. Бот исключит их из напоминаний 🔕\n\n` +
-        `💡 <i>Можно нажимать подряд несколько квизов или нажать «✨ Сдать всё». По завершении нажми «Готово».</i>`
-        : `<b>Выберите сданные квизы AITU Learn:</b>\n\n` +
-        `Нажимайте на квизы, которые вы уже сдали. Бот исключит их из списка и отключит звуковые напоминания и утреннюю сводку 🔕\n\n` +
-        `💡 <i>Можно нажимать подряд несколько квизов или нажать «✨ Сдать всё». По завершении нажмите «Готово».</i>`;
-
-    return { text, reply_markup: { inline_keyboard: buttons } };
 }
 
 // Обработка callback_query (inline-кнопки)
@@ -1763,8 +1430,7 @@ async function handleCallbackQuery(cq) {
         return editMessageText(chatId, messageId, reply.text, reply.options);
     }
 
-    // Group isolation: personal sessions, deadlines, quizzes and admin actions require private chat
-    if (isGroup && /^(adm_|user_|mark_|unmark_|lms_|course_|done_)/.test(data)) {
+    if (isGroup && data.startsWith('adm_')) {
         return answerCallbackQuery(cq.id, 'Эта функция доступна только в личном чате с ботом.', true);
     }
 
@@ -1784,89 +1450,12 @@ async function handleCallbackQuery(cq) {
     const messageId = cq.message?.message_id;
     const session = getSession(sessionKey);
 
-    // Не гасим уведомление сразу, если обработчик отправляет свой тост (например, "✅ Задание отмечено")
-    const hasCustomToast = data.startsWith('mark_') || data.startsWith('unmark_') ||
-        data === 'mark_all_lms' || data === 'mark_all_lrn' || data === 'mark_all_everything' ||
-        data === 'unmark_all_lms' || data === 'unmark_all_lrn';
-    if (!hasCustomToast) {
-        await answerCallbackQuery(cq.id);
-    }
+    await answerCallbackQuery(cq.id);
 
     // Админские колбэки
     if (data.startsWith('adm_')) {
         if (!isAdmin(chatId)) {
             return answerCallbackQuery(cq.id, 'Доступ запрещен', true);
-        }
-
-        if (data === 'adm_quizzes') {
-            await sendMessage(chatId, '⏳ <i>Проверяю квизы и дедлайны на learn.astanait.edu.kz...</i>');
-            const result = await aitu.getUpcomingQuizzes();
-            const msgText = aitu.formatQuizzesMessage(result);
-            return sendMessage(chatId, msgText, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-
-        if (data === 'adm_lms') {
-            await sendMessage(chatId, '⏳ <i>Проверяю дедлайны на lms.astanait.edu.kz...</i>');
-            const result = await lms.getUpcomingDeadlines();
-            const msgText = lms.formatLmsDeadlinesMessage(result);
-            return sendMessage(chatId, msgText, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-
-        if (data === 'adm_test_1h') {
-            await sendMessage(chatId, '⏳ Генерирую тестовое оповещение за 1 час до дедлайна...');
-            const result = await aitu.getUpcomingQuizzes();
-            let targetQuiz = null;
-            if (result.ok && result.quizzes && result.quizzes.length > 0) {
-                targetQuiz = result.quizzes.find(q => !q.isPast) || result.quizzes[0];
-            }
-            if (!targetQuiz) {
-                targetQuiz = {
-                    courseName: 'Philosophy',
-                    title: 'Quiz 2. Epistemological Paradigms',
-                    link: 'https://learn.astanait.edu.kz/courses/course-v1:AITU+PHIL01+26-27_C1_Y3/course/',
-                    dueDate: new Date(Date.now() + 48 * 60 * 1000).toISOString(),
-                    diffMinutes: 48,
-                    diffHours: 0.8,
-                    diffDays: 0,
-                    isCriticalHour: true
-                };
-            }
-            const { text: alertText, replyMarkup } = aitu.formatCriticalHourAlert(targetQuiz);
-            return sendMessage(chatId, alertText, {
-                reply_markup: replyMarkup,
-                disable_notification: false
-            });
-        }
-
-        if (data === 'adm_cron') {
-            await sendMessage(chatId, '⏳ Запускаю тестовую проверку напоминаний по квизам...');
-            const result = await aitu.getUpcomingQuizzes();
-            if (!result.ok) {
-                return sendMessage(chatId, '❌ Ошибка: ' + esc(result.error));
-            }
-            const urgent = result.quizzes.filter(q => !q.isPast && q.diffDays <= 3);
-            if (urgent.length === 0) {
-                return sendMessage(chatId, 'ℹ️ В ближайшие 3 дня срочных дедлайнов нет. Всего активных квизов в семестре: <b>' + result.quizzes.length + '</b>.');
-            }
-            let alertMsg = '🔔 <b>Тестовое напоминание о квизах AITU:</b>\n\n';
-            for (const item of urgent) {
-                const dateObj = new Date(item.dueDate);
-                const astanaTime = new Intl.DateTimeFormat('ru-RU', {
-                    timeZone: 'Asia/Almaty',
-                    day: 'numeric',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit'
-                }).format(dateObj);
-                alertMsg += `📚 <b>${esc(item.courseName)}</b>\n📝 <a href="${esc(item.link)}">${esc(item.title)}</a>\n⏰ Дедлайн: <b>${astanaTime}</b> (осталось ${item.diffDays} дн.)\n\n`;
-            }
-            return sendMessage(chatId, alertMsg, { disable_web_page_preview: true });
         }
 
         if (data === 'adm_setwebhook') {
@@ -1984,7 +1573,7 @@ async function handleCallbackQuery(cq) {
     if (data === 'wiz_feed') {
         session.step = 'feed_input';
         session.data = {};
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
+        const isGauharUser = isGauhar(chatId);
         const feedText = isGauharUser
             ? `💬 <b>Служба поддержки и отзывов:</b>\n\nГаухар, ты точно хотела написать разработчику или случайно забыла, куда нажимала? 😉 Пиши свой вопрос или идею — создатель бота всё равно прочитает первым! 🫡`
             : `💬 <b>Служба поддержки и отзывов:</b>\n\nНапишите ваше предложение, вопрос или сообщение об ошибке. Администратор получит его и ответит вам!`;
@@ -2014,494 +1603,10 @@ async function handleCallbackQuery(cq) {
     }
 
     if (data === 'wiz_help') {
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(actorId);
+        const isGauharUser = isGauhar(actorId);
         return sendMessage(chatId, getFoolproofHelpText(isGauharUser), {
             reply_markup: getCalculatorsInlineKeyboard()
         });
-    }
-
-    if (data === 'wiz_cookie_guide' || data === 'show_cookie_guide') {
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const guide = getCookieGuideText(isGauharUser);
-        return sendMessage(chatId, guide, {
-            reply_markup: getMainKeyboard(chatId),
-            disable_web_page_preview: true
-        });
-    }
-
-    if (data === 'user_quizzes_refresh') {
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const refreshText = isGauharUser
-            ? '⏳ <i>Обновляю квизы для Гаухар... Спойлер: проверь дедлайны ещё раз! 🔍</i>'
-            : '⏳ <i>Обновляю список квизов...</i>';
-        await sendMessage(chatId, refreshText);
-        const userSid = await aitu.getUserSession(chatId);
-        if (!userSid) {
-            return sendMessage(chatId, '⚠️ Сессия не найдена. Отправьте команду /set_cookie ВАШ_SESSION_ID.');
-        }
-        const result = await aitu.getUpcomingQuizzesForUser(chatId, true);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'week');
-        return sendMessage(chatId, msgText, {
-            reply_markup: getLearnSessionKeyboard(result, 'week'),
-            disable_web_page_preview: true
-        });
-    }
-
-    if (data === 'user_logout') {
-        await aitu.deleteUserSession(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const logoutNote = isGauharUser
-            ? '🚪 <b>Гаухар, твоя сессия отключена.</b>\nАвтоматические напоминания остановлены. Теперь вся надежда только на твою память! 😅'
-            : '🚪 <b>Ваша сессия отключена.</b>\nАвтоматические напоминания остановлены.';
-        return sendMessage(chatId, logoutNote, {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
-
-    if (data === 'user_lms_refresh') {
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const refreshText = isGauharUser
-            ? '⏳ <i>Обновляю дедлайны LMS для Гаухар... Спойлер: лабы сами себя не сдадут! 🔍</i>'
-            : '⏳ <i>Обновляю список дедлайнов LMS...</i>';
-        await sendMessage(chatId, refreshText);
-        const userLms = await lms.getUserLmsSession(chatId);
-        if (!userLms) {
-            return sendMessage(chatId, '⚠️ Сессия LMS не найдена. Отправьте команду /set_lms ВАШ_MOODLESESSION.');
-        }
-        const result = await lms.getUpcomingDeadlinesForUser(chatId, true);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'week');
-        return sendMessage(chatId, msgText, {
-            reply_markup: getLmsSessionKeyboard(result, 'week'),
-            disable_web_page_preview: true
-        });
-    }
-
-    if (data === 'user_lms_logout') {
-        await lms.deleteUserLmsSession(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const logoutNote = isGauharUser
-            ? '🚪 <b>Гаухар, напоминания LMS отключены.</b>\nАвтоматические сигналы по заданиям остановлены. Не забудь сдать лабы! 😅'
-            : '🚪 <b>Сессия Moodle LMS отключена.</b>\nАвтоматические напоминания о дедлайнах заданий остановлены.';
-        return sendMessage(chatId, logoutNote, {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
-
-    // Режим всего семестра для LMS
-    if (data === 'lms_view_all') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'all');
-        const sessionKeyboard = getLmsSessionKeyboard(result, 'all');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Режим текущей недели для LMS
-    if (data === 'lms_view_week') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'week');
-        const sessionKeyboard = getLmsSessionKeyboard(result, 'week');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Меню фильтрации по курсам для LMS
-    if (data === 'lms_courses_menu') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const allEvts = (result && (result.allEvents || result.academicEvents)) ? (result.allEvents || result.academicEvents) : [];
-        const courses = [...new Set(allEvts.map(e => e.courseName).filter(Boolean))];
-        if (courses.length === 0) {
-            await answerCallbackQuery(cq.id, 'Курсы с дедлайнами не найдены', true);
-            return;
-        }
-        userCourseListMemory.set(String(chatId) + '_lms', courses);
-        const buttons = [];
-        for (let i = 0; i < courses.length; i++) {
-            const cName = courses[i];
-            const shortName = cName.length > 28 ? cName.slice(0, 25) + '...' : cName;
-            buttons.push([{ text: `📚 ${shortName}`, callback_data: `lms_c_${i}` }]);
-        }
-        buttons.push([{ text: '◀️ Назад к дедлайнам', callback_data: 'lms_view_week' }]);
-        const promptMsg = `🔍 <b>Выберите предмет для фильтрации дедлайнов LMS:</b>`;
-        if (messageId) {
-            return editMessageText(chatId, messageId, promptMsg, { reply_markup: { inline_keyboard: buttons } });
-        }
-        return sendMessage(chatId, promptMsg, { reply_markup: { inline_keyboard: buttons } });
-    }
-
-    // Фильтр по конкретному курсу для LMS
-    if (data.startsWith('lms_c_')) {
-        const idx = parseInt(data.replace('lms_c_', ''), 10);
-        const courses = userCourseListMemory.get(String(chatId) + '_lms') || [];
-        const targetCourse = courses[idx] || null;
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'course', targetCourse);
-        const sessionKeyboard = getLmsSessionKeyboard(result, 'course');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Режим всего семестра для Learn
-    if (data === 'learn_view_all') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'all');
-        const sessionKeyboard = getLearnSessionKeyboard(result, 'all');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Режим текущей недели для Learn
-    if (data === 'learn_view_week') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'week');
-        const sessionKeyboard = getLearnSessionKeyboard(result, 'week');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Меню фильтрации по курсам для Learn
-    if (data === 'learn_courses_menu') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const allQ = (result && result.quizzes) ? result.quizzes : [];
-        const courses = [...new Set(allQ.map(q => q.courseName).filter(Boolean))];
-        if (courses.length === 0) {
-            await answerCallbackQuery(cq.id, 'Курсы с квизами не найдены', true);
-            return;
-        }
-        userCourseListMemory.set(String(chatId) + '_learn', courses);
-        const buttons = [];
-        for (let i = 0; i < courses.length; i++) {
-            const cName = courses[i];
-            const shortName = cName.length > 28 ? cName.slice(0, 25) + '...' : cName;
-            buttons.push([{ text: `📝 ${shortName}`, callback_data: `learn_c_${i}` }]);
-        }
-        buttons.push([{ text: '◀️ Назад к квизам', callback_data: 'learn_view_week' }]);
-        const promptMsg = `🔍 <b>Выберите предмет для фильтрации квизов Learn:</b>`;
-        if (messageId) {
-            return editMessageText(chatId, messageId, promptMsg, { reply_markup: { inline_keyboard: buttons } });
-        }
-        return sendMessage(chatId, promptMsg, { reply_markup: { inline_keyboard: buttons } });
-    }
-
-    // Фильтр по конкретному курсу для Learn
-    if (data.startsWith('learn_c_')) {
-        const idx = parseInt(data.replace('learn_c_', ''), 10);
-        const courses = userCourseListMemory.get(String(chatId) + '_learn') || [];
-        const targetCourse = courses[idx] || null;
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'course', targetCourse);
-        const sessionKeyboard = getLearnSessionKeyboard(result, 'course');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard, disable_web_page_preview: true });
-    }
-
-    // Меню отметки сданных заданий LMS
-    if (data === 'lms_mark_menu') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLmsMarkMenu(result, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Отметка конкретного задания LMS как сданного (мультивыбор: остается в меню)
-    if (data.startsWith('mark_lms_')) {
-        const eventId = data.replace('mark_lms_', '').trim();
-        await lms.markLmsEventCompleted(chatId, eventId);
-        await answerCallbackQuery(cq.id, '✅ Задание отмечено как сданное!', false);
-        const refreshed = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLmsMarkMenu(refreshed, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup }).catch(err => {
-                if (!err.message?.includes('message is not modified')) {
-                    console.error('editMessageText mark_lms error:', err.message);
-                }
-            });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Отметка ВСЕХ заданий LMS как сданных в один клик
-    if (data === 'mark_all_lms') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const active = (result && result.activeAcademicEvents)
-            ? result.activeAcademicEvents
-            : (result?.academicEvents ? result.academicEvents.filter(e => !e.isCompleted) : []);
-        const activeIds = active.map(e => e.id).filter(Boolean);
-        if (activeIds.length > 0) {
-            await lms.markAllLmsEventsCompleted(chatId, activeIds);
-            await answerCallbackQuery(cq.id, `🎉 Все задания LMS (${activeIds.length}) отмечены как сданные!`, false);
-        } else {
-            await answerCallbackQuery(cq.id, 'У вас нет активных заданий в LMS!', true);
-        }
-        const refreshed = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLmsMarkMenu(refreshed, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup }).catch(err => {
-                if (!err.message?.includes('message is not modified')) {
-                    console.error('editMessageText mark_all_lms error:', err.message);
-                }
-            });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Просмотр сданных заданий LMS
-    if (data === 'lms_show_completed') {
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, true);
-        const buttons = [];
-        const completed = (result && result.completedAcademicEvents) ? result.completedAcademicEvents : [];
-        if (completed.length > 0) {
-            buttons.push([{ text: `↩️ Вернуть ВСЕ в активные (${completed.length})`, callback_data: 'unmark_all_lms' }]);
-        }
-        for (const ev of completed.slice(0, 15)) {
-            const shortTitle = ev.title.length > 25 ? ev.title.slice(0, 22) + '...' : ev.title;
-            buttons.push([{
-                text: `↩️ Вернуть: ${shortTitle}`,
-                callback_data: `unmark_lms_${String(ev.id).slice(0, 45)}`
-            }]);
-        }
-        buttons.push([{ text: '◀️ Назад к активным дедлайнам', callback_data: 'user_lms_refresh' }]);
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: { inline_keyboard: buttons } });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: { inline_keyboard: buttons } });
-    }
-
-    // Возврат ВСЕХ заданий LMS в активные
-    if (data === 'unmark_all_lms') {
-        await lms.clearUserCompletedLmsEvents(chatId);
-        await answerCallbackQuery(cq.id, '↩️ Все задания возвращены в активные!', false);
-        const refreshed = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(refreshed, isGauharUser);
-        const sessionKeyboard = getLmsSessionKeyboard(refreshed, 'active');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard });
-    }
-
-    // Возврат одного задания LMS в активные
-    if (data.startsWith('unmark_lms_')) {
-        const eventId = data.replace('unmark_lms_', '').trim();
-        await lms.unmarkLmsEventCompleted(chatId, eventId);
-        await answerCallbackQuery(cq.id, '↩️ Задание возвращено в активные дедлайны!', false);
-        const refreshed = await lms.getUpcomingDeadlinesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        if (refreshed.completedCount > 0) {
-            const msgText = lms.formatLmsDeadlinesMessage(refreshed, isGauharUser, true);
-            const buttons = [];
-            buttons.push([{ text: `↩️ Вернуть ВСЕ в активные (${refreshed.completedCount})`, callback_data: 'unmark_all_lms' }]);
-            for (const ev of refreshed.completedAcademicEvents.slice(0, 15)) {
-                const shortTitle = ev.title.length > 25 ? ev.title.slice(0, 22) + '...' : ev.title;
-                buttons.push([{
-                    text: `↩️ Вернуть: ${shortTitle}`,
-                    callback_data: `unmark_lms_${String(ev.id).slice(0, 45)}`
-                }]);
-            }
-            buttons.push([{ text: '◀️ Назад к активным дедлайнам', callback_data: 'user_lms_refresh' }]);
-            if (messageId) {
-                return editMessageText(chatId, messageId, msgText, { reply_markup: { inline_keyboard: buttons } });
-            }
-            return sendMessage(chatId, msgText, { reply_markup: { inline_keyboard: buttons } });
-        } else {
-            const msgText = lms.formatLmsDeadlinesMessage(refreshed, isGauharUser);
-            const sessionKeyboard = getLmsSessionKeyboard(refreshed, 'active');
-            if (messageId) {
-                return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard });
-            }
-            return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard });
-        }
-    }
-
-    // Меню отметки сданных квизов Learn
-    if (data === 'learn_mark_menu') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLearnMarkMenu(result, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Отметка конкретного квиза Learn как сданного (мультивыбор: остается в меню)
-    if (data.startsWith('mark_lrn_')) {
-        const quizId = data.replace('mark_lrn_', '').trim();
-        await aitu.markQuizCompleted(chatId, quizId);
-        await answerCallbackQuery(cq.id, '✅ Квиз отмечен как сданный!', false);
-        const refreshed = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLearnMarkMenu(refreshed, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup }).catch(err => {
-                if (!err.message?.includes('message is not modified')) {
-                    console.error('editMessageText mark_lrn error:', err.message);
-                }
-            });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Отметка ВСЕХ квизов Learn как сданных в один клик
-    if (data === 'mark_all_lrn') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const active = (result && result.activeQuizzes)
-            ? result.activeQuizzes
-            : (result?.quizzes ? result.quizzes.filter(q => !q.isPast && !q.isCompleted) : []);
-        const activeIds = active.map(q => q.shortId || q.id || q.blockId).filter(Boolean);
-        if (activeIds.length > 0) {
-            await aitu.markAllQuizzesCompleted(chatId, activeIds);
-            await answerCallbackQuery(cq.id, `🎉 Все квизы (${activeIds.length}) отмечены как сданные!`, false);
-        } else {
-            await answerCallbackQuery(cq.id, 'У вас нет активных несданных квизов!', true);
-        }
-        const refreshed = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const menu = buildLearnMarkMenu(refreshed, isGauharUser);
-        if (messageId) {
-            return editMessageText(chatId, messageId, menu.text, { reply_markup: menu.reply_markup }).catch(err => {
-                if (!err.message?.includes('message is not modified')) {
-                    console.error('editMessageText mark_all_lrn error:', err.message);
-                }
-            });
-        }
-        return sendMessage(chatId, menu.text, { reply_markup: menu.reply_markup });
-    }
-
-    // Просмотр сданных квизов Learn
-    if (data === 'learn_show_completed') {
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, true);
-        const buttons = [];
-        const completed = (result && result.completedQuizzes) ? result.completedQuizzes : [];
-        if (completed.length > 0) {
-            buttons.push([{ text: `↩️ Вернуть ВСЕ в активные (${completed.length})`, callback_data: 'unmark_all_lrn' }]);
-        }
-        for (const q of completed.slice(0, 15)) {
-            const shortTitle = q.title.length > 25 ? q.title.slice(0, 22) + '...' : q.title;
-            const qId = q.shortId || q.id || q.blockId;
-            buttons.push([{
-                text: `↩️ Вернуть: ${shortTitle}`,
-                callback_data: `unmark_lrn_${String(qId).slice(0, 45)}`
-            }]);
-        }
-        buttons.push([{ text: '◀️ Назад к активным квизам', callback_data: 'user_quizzes_refresh' }]);
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: { inline_keyboard: buttons } });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: { inline_keyboard: buttons } });
-    }
-
-    // Возврат ВСЕХ квизов Learn в активные
-    if (data === 'unmark_all_lrn') {
-        await aitu.clearUserCompletedQuizzes(chatId);
-        await answerCallbackQuery(cq.id, '↩️ Все квизы возвращены в активные!', false);
-        const refreshed = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const msgText = aitu.formatQuizzesMessage(refreshed, isGauharUser);
-        const sessionKeyboard = getLearnSessionKeyboard(refreshed, 'active');
-        if (messageId) {
-            return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard });
-        }
-        return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard });
-    }
-
-    // Возврат одного квиза Learn в активные
-    if (data.startsWith('unmark_lrn_')) {
-        const quizId = data.replace('unmark_lrn_', '').trim();
-        await aitu.unmarkQuizCompleted(chatId, quizId);
-        await answerCallbackQuery(cq.id, '↩️ Квиз возвращен в активные!', false);
-        const refreshed = await aitu.getUpcomingQuizzesForUser(chatId);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        if (refreshed.completedCount > 0) {
-            const msgText = aitu.formatQuizzesMessage(refreshed, isGauharUser, true);
-            const buttons = [];
-            buttons.push([{ text: `↩️ Вернуть ВСЕ в активные (${refreshed.completedCount})`, callback_data: 'unmark_all_lrn' }]);
-            for (const q of refreshed.completedQuizzes.slice(0, 15)) {
-                const shortTitle = q.title.length > 25 ? q.title.slice(0, 22) + '...' : q.title;
-                const qId = q.shortId || q.id || q.blockId;
-                buttons.push([{
-                    text: `↩️ Вернуть: ${shortTitle}`,
-                    callback_data: `unmark_lrn_${String(qId).slice(0, 45)}`
-                }]);
-            }
-            buttons.push([{ text: '◀️ Назад к активным квизам', callback_data: 'user_quizzes_refresh' }]);
-            if (messageId) {
-                return editMessageText(chatId, messageId, msgText, { reply_markup: { inline_keyboard: buttons } });
-            }
-            return sendMessage(chatId, msgText, { reply_markup: { inline_keyboard: buttons } });
-        } else {
-            const msgText = aitu.formatQuizzesMessage(refreshed, isGauharUser);
-            const sessionKeyboard = getLearnSessionKeyboard(refreshed, 'active');
-            if (messageId) {
-                return editMessageText(chatId, messageId, msgText, { reply_markup: sessionKeyboard });
-            }
-            return sendMessage(chatId, msgText, { reply_markup: sessionKeyboard });
-        }
-    }
-
-    // Отметка всего (и LMS, и Learn)
-    if (data === 'mark_all_everything') {
-        let totalCount = 0;
-        const [lmsRes, aituRes] = await Promise.all([
-            lms.getUpcomingDeadlinesForUser(chatId),
-            aitu.getUpcomingQuizzesForUser(chatId)
-        ]);
-        const activeLms = (lmsRes && lmsRes.activeAcademicEvents)
-            ? lmsRes.activeAcademicEvents
-            : (lmsRes?.academicEvents ? lmsRes.academicEvents.filter(e => !e.isCompleted) : []);
-        const lmsIds = activeLms.map(e => e.id).filter(Boolean);
-        if (lmsIds.length > 0) {
-            await lms.markAllLmsEventsCompleted(chatId, lmsIds);
-            totalCount += lmsIds.length;
-        }
-        const activeLearn = (aituRes && aituRes.activeQuizzes)
-            ? aituRes.activeQuizzes
-            : (aituRes?.quizzes ? aituRes.quizzes.filter(q => !q.isPast && !q.isCompleted) : []);
-        const aituIds = activeLearn.map(q => q.shortId || q.id || q.blockId).filter(Boolean);
-        if (aituIds.length > 0) {
-            await aitu.markAllQuizzesCompleted(chatId, aituIds);
-            totalCount += aituIds.length;
-        }
-        await answerCallbackQuery(cq.id, `🎉 Все задачи (${totalCount}) отмечены как сданные!`, false);
-        const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(chatId);
-        const finishMsg = isGauharUser
-            ? `🎉 <b>Гаухар, вообще всё сдано!</b> 🧠✨\n\nВсе активные лабы LMS и квизы Learn отмечены как сданные. Бот отключил все сигналы тревоги 🔕\n\nМожешь спокойно отдыхать!`
-            : `🎉 <b>Все задания LMS и квизы Learn отмечены как сданные!</b>\n\nБот отключил по ним утренние дайджесты и экстренные напоминания 🔕`;
-        const buttons = [
-            [{ text: '◀️ В главное меню', callback_data: 'user_main_menu' }]
-        ];
-        if (messageId) {
-            return editMessageText(chatId, messageId, finishMsg, { reply_markup: { inline_keyboard: buttons } });
-        }
-        return sendMessage(chatId, finishMsg, { reply_markup: { inline_keyboard: buttons } });
     }
 
     if (data.startsWith('add_final_')) {
@@ -2514,135 +1619,6 @@ async function handleCallbackQuery(cq) {
     }
 }
 
-// Вспомогательные функции подключения LMS и Learn
-
-function extractLmsCalendarOrCookie(input) {
-    if (!input || typeof input !== 'string') return null;
-    const str = input.trim();
-
-    // 1. Прямая ссылка на экспорт календаря Moodle LMS (https / http / webcal)
-    // Например: https://lms.astanait.edu.kz/calendar/export_execute.php?userid=18258&authtoken=0d3c12c531aeec350de2ca7cc064e882f761b418&preset_what=all&preset_time=recentupcoming
-    const calMatch = str.match(/(?:https?:\/\/|webcal:\/\/)[^\s<>"]*lms\.astanait\.edu\.kz\/calendar\/export_execute\.php[^\s<>"]*/i) ||
-        str.match(/(?:https?:\/\/|webcal:\/\/)?[^\s<>"]*lms\.astanait\.edu\.kz\/[^?\s<>"]*export_execute\.php\?[^\s<>"]*(?:authtoken|userid)=[^\s<>"]*/i);
-    if (calMatch) {
-        let url = calMatch[0];
-        if (url.startsWith('webcal://')) {
-            url = 'https://' + url.slice(9);
-        } else if (!url.startsWith('http://') && !url.startsWith('https://')) {
-            url = 'https://' + url;
-        }
-        if (typeof lms.isAllowedLmsUrl === 'function' && !lms.isAllowedLmsUrl(url)) {
-            return null;
-        }
-        return url;
-    }
-
-    // 2. Кука MoodleSession (MoodleSession=... или moodlesession: ...)
-    if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('{') && str.endsWith('}'))) {
-        try {
-            const parsed = JSON.parse(str);
-            if (Array.isArray(parsed)) {
-                const item = parsed.find(c => c && typeof c.name === 'string' && c.name.toLowerCase() === 'moodlesession');
-                if (item && item.value) {
-                    let v = String(item.value).replace(/^["']+|["']+$/g, '').trim();
-                    if (/^[a-zA-Z0-9_\-]{16,128}$/.test(v)) return v;
-                }
-            }
-        } catch { }
-    }
-
-    const moodleMatch = str.match(/(?:moodlesession)\s*[:=]\s*["']?([a-zA-Z0-9_\-]+)["']?/i);
-    if (moodleMatch && moodleMatch[1]) {
-        return moodleMatch[1];
-    }
-
-    return null;
-}
-
-/**
- * Извлечение и санитайзинг cookie sessionid для AITU Learn
- * Поддерживает:
- * - Прямой ввод токена со спецсимволами (пайпы ||, двоеточия, точки, base64, тильды, проценты)
- * - Форматы: sessionid=..., sessionid: ..., Cookie: sessionid=...
- * - Значения в одинарных или двойных кавычках: "..."
- * - JSON-экспорт из расширения Cookie-Editor (массив объектов или объект)
- * - Отсечение хвостовых атрибутов cookies (; Path=/...)
- * - Проверка на отсутствие пробелов, CRLF (\r, \n), точек с запятой (;) и опасных символов (<, >)
- */
-function parseAndSanitizeSessionId(input) {
-    if (!input || typeof input !== 'string') return null;
-    let str = input.trim();
-
-    // 1. Проверяем JSON-экспорт из расширения Cookie-Editor
-    if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('{') && str.endsWith('}'))) {
-        try {
-            const parsed = JSON.parse(str);
-            if (Array.isArray(parsed)) {
-                const item = parsed.find(c => c && typeof c.name === 'string' && c.name.toLowerCase() === 'sessionid');
-                if (item && item.value) {
-                    str = String(item.value).trim();
-                }
-            } else if (parsed && typeof parsed === 'object') {
-                if (parsed.name && String(parsed.name).toLowerCase() === 'sessionid' && parsed.value) {
-                    str = String(parsed.value).trim();
-                } else if (parsed.sessionid) {
-                    str = String(parsed.sessionid).trim();
-                }
-            }
-        } catch {
-            // Не является валидным JSON, продолжаем как обычный текст
-        }
-    }
-
-    // 2. Извлечение значения из формата sessionid=... или sessionid: ... или Cookie: sessionid=...
-    const headerMatch = str.match(/(?:^|;\s*|\b)sessionid\s*[:=]\s*([^;]+)/i);
-    if (headerMatch && headerMatch[1]) {
-        str = headerMatch[1].trim();
-    } else {
-        // Удаляем ведущий префикс sessionid= или sessionid: если остался
-        str = str.replace(/^(?:sessionid\s*[:=]\s*)/i, '').trim();
-    }
-
-    // 3. Снятие обрамляющих одинарных и двойных кавычек
-    str = str.replace(/^["']+|["']+$/g, '').trim();
-
-    // 4. Отрезаем хвостовые параметры cookie, если они попали в строку (например ; Path=/...)
-    if (str.includes(';')) {
-        str = str.split(';')[0].trim();
-    }
-
-    // 5. Повторное снятие кавычек на случай sessionid="value";
-    str = str.replace(/^["']+|["']+$/g, '').trim();
-
-    // 6. Валидация по безопасности и длине
-    // Запрещаем пробелы, табуляции, переводы строк (\r, \n) и опасные разделители (;, <, >)
-    // Разрешаем буквы, цифры и безопасные символы токенов/подписей/base64/pipes:
-    // a-zA-Z0-9 _ - . : | = + / ~ % @ $ ! ^
-    if (!/^[a-zA-Z0-9_\-.:|=+/~%@$!^]{16,4096}$/.test(str)) {
-        return null;
-    }
-
-    return str;
-}
-
-function extractLearnSessionId(input) {
-    if (!input || typeof input !== 'string') return null;
-    const str = input.trim();
-
-    // 1. Если это JSON от Cookie-Editor
-    if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('{') && str.endsWith('}'))) {
-        const clean = parseAndSanitizeSessionId(str);
-        if (clean) return clean;
-    }
-
-    // 2. Явное указание sessionid=... или sessionid: ...
-    if (/(?:^|;\s*|\b)sessionid\s*[:=]/i.test(str)) {
-        return parseAndSanitizeSessionId(str);
-    }
-
-    return null;
-}
-
 /**
  * Извлечение ID студента из текста сообщения, на которое отвечает администратор
  */
@@ -2652,116 +1628,6 @@ function extractTargetIdFromReply(replyText) {
         replyText.match(/\/reply\s+(-?\d{4,16})/i) ||
         replyText.match(/ID:\s*(?:<code>)?(-?\d{4,16})(?:<\/code>)?/i);
     return match ? match[1] : null;
-}
-
-async function executeSetLms(chatId, val, isGauharUser) {
-    let cleanVal = String(val).trim();
-    if (cleanVal.startsWith('webcal://')) {
-        cleanVal = 'https://' + cleanVal.slice(9);
-    }
-
-    const isUrl = /^(?:https?:\/\/|webcal:\/\/|\/\/|[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:\/|\?|#|$))/i.test(cleanVal);
-    if (isUrl) {
-        if (!cleanVal.startsWith('http://') && !cleanVal.startsWith('https://')) {
-            cleanVal = 'https://' + cleanVal.replace(/^\/\//, '');
-        }
-        if (typeof lms.isAllowedLmsUrl === 'function' && !lms.isAllowedLmsUrl(cleanVal)) {
-            return sendMessage(chatId, '⚠️ <b>Недопустимая ссылка на календарь:</b>\nРазрешены только официальные ссылки экспорта календаря на домене <code>lms.astanait.edu.kz</code>.', {
-                reply_markup: getMainKeyboard(chatId)
-            });
-        }
-    } else {
-        // Если это не URL, проверяем формат cookie MoodleSession
-        let cleanCookie = cleanVal.replace(/^MoodleSession\s*[:=]\s*/i, '').replace(/^["']+|["']+$/g, '').trim();
-        if (!/^[a-zA-Z0-9_\-]{16,128}$/.test(cleanCookie)) {
-            return sendMessage(chatId, '⚠️ <b>Некорректный формат:</b>\nОтправьте официальную ссылку экспорта календаря (<code>https://lms.astanait.edu.kz/calendar/export_execute.php?...</code>) или актуальное значение <code>MoodleSession</code> из браузера.', {
-                reply_markup: getMainKeyboard(chatId)
-            });
-        }
-    }
-
-    const limitCheck = await lms.canUserSubscribe(chatId);
-    if (!limitCheck.allowed) {
-        return sendMessage(chatId, limitCheck.message, { reply_markup: getMainKeyboard(chatId) });
-    }
-
-    await sendMessage(chatId, isUrl
-        ? '⏳ <i>Проверяю ссылку календаря lms.astanait.edu.kz...</i>'
-        : '⏳ <i>Проверяю подключение к lms.astanait.edu.kz и генерирую вечный токен...</i>');
-    const testRes = await lms.getUpcomingDeadlines(cleanVal, true);
-    if (testRes.isStale) {
-        return sendMessage(chatId, '⚠️ <b>Не удалось подтвердить подключение к LMS. Попробуйте позже.</b>\n\n' +
-            lms.formatLmsDeadlinesMessage(testRes, isGauharUser), {
-            reply_markup: getMainKeyboard(chatId),
-            disable_web_page_preview: true
-        });
-    }
-    if (testRes.ok) {
-        await lms.saveUserLmsSession(chatId, testRes.calendarUrl || cleanVal);
-        let sourceHost = 'lms.astanait.edu.kz';
-        try {
-            const targetUrl = testRes.calendarUrl || (cleanVal.startsWith('http') ? cleanVal : null);
-            if (targetUrl) {
-                sourceHost = new URL(targetUrl).hostname.toLowerCase();
-            }
-        } catch {
-            sourceHost = 'lms.astanait.edu.kz';
-        }
-
-        const successNote = isGauharUser
-            ? `🎉 <b>Гаухар, Moodle LMS успешно подключен!</b> 🧠✨\n` +
-            `🌐 <b>Источник:</b> <code>${sourceHost}</code>\n` +
-            `Найдено активных дедлайнов: <b>${testRes.quizzesCount}</b>\n\n` +
-            `✅ ${isUrl ? 'Подключён вечный токен' : 'Сгенерирован вечный токен'}: куки больше обновлять не нужно! Бот будет присылать напоминания каждое утро в 08:00 и за 1 час до дедлайна лично тебе.\n\n`
-            : `🎉 <b>Moodle LMS успешно подключен!</b>\n` +
-            `🌐 <b>Источник:</b> <code>${sourceHost}</code>\n` +
-            `Найдено активных дедлайнов: <b>${testRes.quizzesCount}</b>\n\n` +
-            `✅ ${isUrl ? 'Подключён вечный токен календаря' : 'Сгенерирован вечный токен календаря'}: сессия не истечет через 20 минут. Напоминания включены!\n\n`;
-
-        return sendMessage(chatId, successNote + lms.formatLmsDeadlinesMessage(testRes, isGauharUser), {
-            reply_markup: getMainKeyboard(chatId),
-            disable_web_page_preview: true
-        });
-    } else {
-        const advice = testRes.retryLater ? '' : '\n\nУбедитесь, что скопировали корректную ссылку на экспорт календаря или актуальное значение <code>MoodleSession</code> из lms.astanait.edu.kz.';
-        return sendMessage(chatId, '⚠️ <b>Ошибка подключения к LMS:</b> ' + esc(testRes.error) + advice, {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
-}
-
-async function executeSetLearnCookie(chatId, cookieVal, isGauharUser) {
-    const limitCheck = await aitu.canUserSubscribe(chatId);
-    if (!limitCheck.allowed) {
-        return sendMessage(chatId, limitCheck.message, { reply_markup: getMainKeyboard(chatId) });
-    }
-
-    const cleanSid = parseAndSanitizeSessionId(cookieVal);
-    if (!cleanSid) {
-        return sendMessage(chatId, '⚠️ <b>Некорректный формат sessionid:</b>\nЗначение должно содержать актуальный токен сессии (длина от 16 символов без пробелов и точек с запятой).\n\nВы можете скопировать значение строки <code>sessionid</code> из браузера или отправить JSON из расширения <b>Cookie-Editor</b>.\nНапишите <code>/cookie</code> для пошаговой инструкции.', {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
-
-    await sendMessage(chatId, '⏳ <i>Проверяю подключение к learn.astanait.edu.kz...</i>');
-    const testRes = await aitu.getUpcomingQuizzes(cleanSid);
-    if (testRes.ok) {
-        await aitu.saveUserSession(chatId, cleanSid);
-        const successNote = isGauharUser
-            ? `🎉 <b>Гаухар, сессия успешно подключена!</b> 🧠✨\nНайдено дедлайнов: <b>${testRes.quizzes.length}</b>\n\n` +
-            `✅ Теперь бот каждое утро в 08:00 и за 1 час до каждого дедлайна будет присылать персональные сигналы тревоги лично тебе, чтобы ты ничего не пропустила!\n\n`
-            : `🎉 <b>Успешно подключено к AITU!</b>\nНайдено дедлайнов: <b>${testRes.quizzes.length}</b>\n\n` +
-            `✅ Теперь бот каждое утро в 08:00 и экстренно за 1 час до дедлайна будет присылать персональные напоминания лично тебе!\n\n`;
-
-        return sendMessage(chatId, successNote + aitu.formatQuizzesMessage(testRes, isGauharUser, false, 'week'), {
-            reply_markup: getMainKeyboard(chatId),
-            disable_web_page_preview: true
-        });
-    } else {
-        return sendMessage(chatId, '⚠️ <b>Ошибка проверки сессии:</b> ' + esc(testRes.error) + '\n\nУбедитесь, что вы скопировали актуальный <code>sessionid</code> из браузера после входа в learn.astanait.edu.kz.', {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
 }
 
 // Обработка входящих текстовых сообщений
@@ -2886,15 +1752,8 @@ async function handleMessage(msg) {
             text = text.replace(/^(\/[a-zA-Z0-9_]+)@\w+bot/i, '$1').trim();
         }
 
-        // Block personal/admin commands in group chats and delete messages containing secrets
         const groupCmd = text.split(/\s+/)[0].toLowerCase();
-        if (/^\/(set_cookie|set_lms|sync_lms)$/.test(groupCmd)) {
-            if (msg.message_id) {
-                await apiCall('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => { });
-            }
-            return sendMessage(chatId, '🔒 Подключение личных сессий доступно только в личном чате с ботом.');
-        }
-        if (/^\/(cookie|del_lms|logout|lms|quizzes|aitu|all_deadlines|all_quizzes|courses|done|admin|stats|broadcast|reply)$/.test(groupCmd)) {
+        if (/^\/(admin|stats|broadcast|reply)$/.test(groupCmd)) {
             return sendMessage(chatId, '🔒 Эта команда доступна только в личном чате с ботом.');
         }
 
@@ -2911,9 +1770,25 @@ async function handleMessage(msg) {
         }
     }
 
+    // Не пересылаем случайно присланные токены в поддержку, даже в открытом диалоге.
+    const gradeSync = text.match(/^\/(?:sync_lms|(?:tracker|stipend)\s+sync)(?:\s|$)/i);
+    const containsCredentials = /\b(?:sessionid|moodlesession|authtoken)["']?\s*[:=]/i.test(text) ||
+        /["']name["']\s*:\s*["'](?:sessionid|moodlesession)["']/i.test(text) ||
+        /export_execute\.php|^\/(?:set_cookie|cookie|set_lms|lms_cookie)(?:@\w+)?\s/i.test(text);
+    if (gradeSync ? chatType !== 'private' : containsCredentials) {
+        if (msg.message_id) {
+            await apiCall('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => { });
+        }
+        clearSession();
+        const warning = gradeSync
+            ? '🔒 Импорт оценок доступен только в личном чате с ботом.'
+            : '🔒 Не отправляйте в чат данные авторизации. Список команд доступен по /help.';
+        return sendMessage(chatId, warning, { reply_markup: getMainKeyboard(chatId) });
+    }
+
     const userName = msg.from?.username ? `@${msg.from.username}` : `${msg.from?.first_name || ''} ${msg.from?.last_name || ''}`.trim();
     const session = getSession(sessionKey);
-    const isGauharUser = typeof aitu.isGauhar === 'function' && aitu.isGauhar(msg.from?.id || chatId);
+    const isGauharUser = isGauhar(msg.from?.id || chatId);
 
     // Быстрый ответ администратора свайпом (Reply) на сообщение-уведомление от студента
     if (isAdmin(chatId) && msg.reply_to_message && msg.reply_to_message.text) {
@@ -2926,20 +1801,6 @@ async function handleMessage(msg) {
                 return sendMessage(chatId, `❌ Ошибка отправки ответа студенту: ${esc(err.message)}`);
             }
         }
-    }
-
-    // 0. Автоматическое обнаружение ссылки календаря Moodle LMS или MoodleSession (даже если отправлена напрямую без команды)
-    const autoLms = extractLmsCalendarOrCookie(text);
-    if (autoLms) {
-        clearSession(chatId);
-        return executeSetLms(chatId, autoLms, isGauharUser);
-    }
-
-    // 0.1. Автоматическое обнаружение cookie AITU Learn sessionid=... (даже если отправлена без команды)
-    const autoLearn = extractLearnSessionId(text);
-    if (autoLearn) {
-        clearSession(chatId);
-        return executeSetLearnCookie(chatId, autoLearn, isGauharUser);
     }
 
     // Обработка кнопки "Отмена / Главное меню" и любых вариантов отмены
@@ -2986,20 +1847,12 @@ async function handleMessage(msg) {
         if (isGauharUser) {
             welcome = `👋 <b>О, Гаухар (@goshoch), привет!</b> 🧠⚡️\n\n` +
                 `Режим <i>«Не дать Гаухар всё забыть»</i> успешно активирован!\n` +
-                `Ты точно помнишь, зачем сюда зашла, или тебе уже пора напомнить про дедлайны? 😉\n\n` +
-                `Этот бот посчитает твои оценки, пропуски и не даст проспать сдачу лаб:\n` +
+                `Я помогу посчитать оценки, GPA и пропуски.\n\n` +
                 `🚀 <b>Итоговая оценка</b> — расчет РегТерма и шансы на стипендию\n` +
                 `📊 <b>Калькулятор GPA</b> — средний балл за триместр\n` +
                 `📈 <b>Кумулятивный GPA</b> — общий балл за всё время учебы\n` +
                 `📋 <b>Посещаемость</b> — чтобы случайно не уйти на летник\n` +
-                `🔄 <b>Конвертер баллов</b> — перевод % в букву и GPA\n` +
-                `⏰ <b>Дедлайны Learn & LMS</b> — экстренный сигнал за 1 час до закрытия приёма!\n\n` +
-                `━━━━━━━━━━━━━━━━━━━━\n` +
-                `🍪 <b>Гаухар, подключи дедлайны прямо сейчас, пока не забыла:</b>\n` +
-                `• Квизы Learn: <code>/set_cookie ТВОЙ_SESSIONID</code>\n` +
-                `• Лабы LMS: <code>/set_lms ТВОЙ_MOODLESESSION</code>\n` +
-                `📖 <i>Если забыла, где брать куки — пиши <code>/cookie</code> (там гайд для забывчивых)!</i>\n` +
-                `━━━━━━━━━━━━━━━━━━━━\n\n` +
+                `🔄 <b>Конвертер баллов</b> — перевод % в букву и GPA\n\n` +
                 `👇 <i>Выбирай нужный калькулятор на кнопках ниже:</i>`;
         } else {
             welcome = `<b>GradeMaster Bot</b> — калькулятор выживания в AITU.\n\n` +
@@ -3008,7 +1861,6 @@ async function handleMessage(msg) {
                 `• <b>Трекер стипендии:</b> <code>/tracker</code>\n` +
                 `• <b>GPA триместра:</b> <code>/gpa 90 3, B+ 4</code>\n` +
                 `• <b>Посещаемость:</b> <code>/att 3</code>\n` +
-                `• <b>Дедлайны LMS и квизы:</b> <code>/lms</code> • <code>/quizzes</code> (<code>/cookie</code>)\n` +
                 `• <b>Все команды:</b> <code>/help</code> • <b>Поддержка:</b> <code>/support</code>\n\n` +
                 `Выбирай нужный калькулятор на клавиатуре ниже 👇`;
         }
@@ -3016,206 +1868,6 @@ async function handleMessage(msg) {
         return sendMessage(chatId, welcome, {
             reply_markup: getMainKeyboard(chatId),
             disable_web_page_preview: true
-        });
-    }
-
-    // 1.5. Квизы AITU (/quizzes, /aitu) - Персональные квизы для каждого студента
-    if (text === '📝 Квизы AITU' || text === '📝 Мои квизы AITU' || text === '/quizzes' || text === '/aitu' || text === 'Квизы AITU' || text === 'Квизы' || text === 'Мои квизы') {
-        const userSid = await aitu.getUserSession(chatId);
-
-        if (!userSid) {
-            const setupMsg = isGauharUser
-                ? `📝 <b>Персональные квизы learn.astanait.edu.kz для Гаухар</b> 🧠\n\n` +
-                `Подключи автоматические напоминания лично для себя, чтобы ничего не забыть:\n` +
-                `• 🎯 Бот проверяет твои личные курсы и присылает твои дедлайны.\n` +
-                `• ☀️ Каждое утро в 08:00 — сводка квизов на ближайшие 3 дня.\n` +
-                `• 🚨 За 1 час до конца дедлайна — громкое экстренное оповещение с сиреной и кнопкой сдачи!\n\n` +
-                `👉 <b>Как подключить за 1 минуту:</b>\n` +
-                `1. Войди на <a href="https://learn.astanait.edu.kz">learn.astanait.edu.kz</a> через браузер на компьютере.\n` +
-                `2. Нажми <b>F12</b> ➔ вкладка <b>Application (Приложение)</b> ➔ <b>Cookies</b> ➔ скопируй значение <code>sessionid</code>.\n` +
-                `3. Отправь боту команду сюда в чат:\n` +
-                `<code>/set_cookie ТВОЙ_SESSION_ID</code>\n\n` +
-                `🔒 <i>Твоя сессия хранится изолированно и доступна только тебе.</i>`
-                : `📝 <b>Персональные квизы learn.astanait.edu.kz</b>\n\n` +
-                `Вы можете подключить автоматические напоминания лично для себя:\n` +
-                `• 🎯 Бот проверяет только ваши личные курсы и присылает ваши дедлайны.\n` +
-                `• ☀️ Каждое утро в 08:00 — сводка квизов на ближайшие 3 дня.\n` +
-                `• 🚨 За 1 час до конца дедлайна — громкое экстренное оповещение со звуком и кнопкой сдачи!\n\n` +
-                `👉 <b>Как подключить за 1 минуту:</b>\n` +
-                `1. Войдите на <a href="https://learn.astanait.edu.kz">learn.astanait.edu.kz</a> через браузер на компьютере.\n` +
-                `2. Нажмите <b>F12</b> (Инструменты разработчика) ➔ вкладка <b>Application (Приложение)</b> ➔ <b>Cookies</b> ➔ скопируйте значение <code>sessionid</code>.\n` +
-                `3. Отправьте боту команду в этот чат:\n` +
-                `<code>/set_cookie ВАШ_SESSION_ID</code>\n\n` +
-                `🔒 <i>100% изоляция: ваша сессия доступна только вам и хранится в защищенном виде.</i>`;
-
-            return sendMessage(chatId, setupMsg, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-
-        const checkingText = isGauharUser
-            ? '⏳ <i>Сверяю дедлайны для Гаухар... Спойлер: ты наверняка забыла минимум про один 🔍</i>'
-            : '⏳ <i>Проверяю ваши квизы и дедлайны на learn.astanait.edu.kz...</i>';
-        await sendMessage(chatId, checkingText);
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'week');
-        const sessionKeyboard = getLearnSessionKeyboard(result, 'week');
-        return sendMessage(chatId, msgText, {
-            reply_markup: sessionKeyboard,
-            disable_web_page_preview: true
-        });
-    }
-
-    // 1.5.1. /all_quizzes, /all_learn (Квизы Learn на весь семестр)
-    if (text === '/all_quizzes' || text === '/all_learn') {
-        const userSid = await aitu.getUserSession(chatId);
-        if (!userSid) {
-            return sendMessage(chatId, '⚠️ Сессия не найдена. Отправьте команду /set_cookie ВАШ_SESSION_ID.');
-        }
-        await sendMessage(chatId, '⏳ <i>Загружаю квизы Learn на весь семестр...</i>');
-        const result = await aitu.getUpcomingQuizzesForUser(chatId);
-        const msgText = aitu.formatQuizzesMessage(result, isGauharUser, false, 'all');
-        const sessionKeyboard = getLearnSessionKeyboard(result, 'all');
-        return sendMessage(chatId, msgText, {
-            reply_markup: sessionKeyboard,
-            disable_web_page_preview: true
-        });
-    }
-
-    // 1.6. /cookie, /cookies, /cookie_guide, /гайд, /куки, /phone, /mobile (Руководство по подключению куки)
-    if (
-        text === '/cookie' || text === '/cookies' || text === '/cookie_guide' ||
-        text === '/гайд' || text === '/куки' || text === '/инструкция_куки' ||
-        text === '/phone' || text === '/mobile' || text === '/телефон' || text === '/смартфон' ||
-        text === '🍪 Инструкция по кукам' || text === 'Инструкция по кукам' ||
-        text.toLowerCase().includes('как подключить куки') ||
-        text.toLowerCase().includes('как добавить куки') ||
-        text.toLowerCase().includes('где взять куки') ||
-        text.toLowerCase().includes('где взять sessionid') ||
-        text.toLowerCase().includes('где взять moodlesession') ||
-        text.toLowerCase().includes('как с телефона') ||
-        text.toLowerCase().includes('как подключить с телефона') ||
-        text.toLowerCase().includes('гайд с телефона') ||
-        text.toLowerCase().includes('гайд как с телефона')
-    ) {
-        const guide = getCookieGuideText(isGauharUser);
-        return sendMessage(chatId, guide, {
-            reply_markup: getMainKeyboard(chatId),
-            disable_web_page_preview: true
-        });
-    }
-
-    // 1.6.1. /set_cookie <sessionid> (Персональное подключение сессии AITU)
-    if (text.startsWith('/set_cookie') || text.startsWith('/cookie ')) {
-        const cookieVal = text.replace(/^\/(?:set_cookie|cookie)\s*/, '').trim();
-        if (!cookieVal) {
-            const guide = getCookieGuideText(isGauharUser);
-            return sendMessage(chatId, guide, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-        return executeSetLearnCookie(chatId, cookieVal, isGauharUser);
-    }
-
-    // 1.6.1. /logout или /del_cookie (Отключение персональной сессии)
-    if (text === '/logout' || text === '/del_cookie' || text === '/disconnect') {
-        await aitu.deleteUserSession(chatId);
-        const logoutNote = isGauharUser
-            ? '🚪 <b>Гаухар, твоя сессия отключена.</b>\nАвтоматические напоминания остановлены. Теперь вся надежда только на твою память! 😅'
-            : '🚪 <b>Ваша сессия отключена.</b>\nАвтоматические напоминания по квизам остановлены, сессия удалена.';
-        return sendMessage(chatId, logoutNote, {
-            reply_markup: getMainKeyboard(chatId)
-        });
-    }
-
-    // 1.7. /lms, /deadlines, /дедлайны или кнопка "📚 Дедлайны LMS"
-    if (text === '/lms' || text === '/deadlines' || text === '/дедлайны' || text === '📚 Дедлайны LMS' || text === 'Дедлайны LMS') {
-        const userLms = await lms.getUserLmsSession(chatId);
-        if (!userLms) {
-            const setupMsg = lms.formatLmsDeadlinesMessage({ ok: false, notConfigured: true }, isGauharUser);
-            return sendMessage(chatId, setupMsg, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-
-        const checkingText = isGauharUser
-            ? '⏳ <i>Сверяю дедлайны LMS для Гаухар... Главное ничего не забыть! 🔍</i>'
-            : '⏳ <i>Загружаю актуальные дедлайны из Moodle LMS (lms.astanait.edu.kz)...</i>';
-        await sendMessage(chatId, checkingText);
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'week');
-        const sessionKeyboard = getLmsSessionKeyboard(result, 'week');
-        return sendMessage(chatId, msgText, {
-            reply_markup: sessionKeyboard,
-            disable_web_page_preview: true
-        });
-    }
-
-    // 1.7.1. /all_deadlines, /all_lms, /весь_семестр (Дедлайны LMS на весь семестр)
-    if (text === '/all_deadlines' || text === '/all_lms' || text === '/весь_семестр') {
-        const userLms = await lms.getUserLmsSession(chatId);
-        if (!userLms) {
-            const setupMsg = lms.formatLmsDeadlinesMessage({ ok: false, notConfigured: true }, isGauharUser);
-            return sendMessage(chatId, setupMsg, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-        await sendMessage(chatId, '⏳ <i>Загружаю дедлайны LMS на весь семестр...</i>');
-        const result = await lms.getUpcomingDeadlinesForUser(chatId);
-        const msgText = lms.formatLmsDeadlinesMessage(result, isGauharUser, false, 'all');
-        const sessionKeyboard = getLmsSessionKeyboard(result, 'all');
-        return sendMessage(chatId, msgText, {
-            reply_markup: sessionKeyboard,
-            disable_web_page_preview: true
-        });
-    }
-
-    // 1.7.2. /courses, /предметы, /курсы (Интерактивная фильтрация по предметам)
-    if (text === '/courses' || text === '/предметы' || text === '/курсы') {
-        const hasLms = Boolean(await lms.getUserLmsSession(chatId));
-        const hasAitu = Boolean(await aitu.getUserSession(chatId));
-        if (!hasLms && !hasAitu) {
-            return sendMessage(chatId, 'ℹ️ У вас пока не подключены ни LMS, ни AITU Learn.\nПодключите их через команду <code>/cookie</code>, чтобы фильтровать дедлайны по предметам!', {
-                reply_markup: getMainKeyboard(chatId)
-            });
-        }
-        const buttons = [];
-        if (hasLms) {
-            buttons.push([{ text: '📚 Предметы Moodle LMS', callback_data: 'lms_courses_menu' }]);
-        }
-        if (hasAitu) {
-            buttons.push([{ text: '📝 Предметы AITU Learn', callback_data: 'learn_courses_menu' }]);
-        }
-        return sendMessage(chatId, '🔍 <b>Выберите платформу для просмотра предметов:</b>', {
-            reply_markup: { inline_keyboard: buttons }
-        });
-    }
-
-    // 1.8. /set_lms <MoodleSession или Calendar URL>
-    if (text.startsWith('/set_lms') || text.startsWith('/lms_cookie')) {
-        const val = text.replace(/^\/(?:set_lms|lms_cookie)/, '').trim();
-        if (!val) {
-            const guide = getCookieGuideText(isGauharUser);
-            return sendMessage(chatId, guide, {
-                reply_markup: getMainKeyboard(chatId),
-                disable_web_page_preview: true
-            });
-        }
-        return executeSetLms(chatId, val, isGauharUser);
-    }
-
-    // 1.9. /del_lms или /logout_lms (Отключение сессии LMS)
-    if (text === '/del_lms' || text === '/logout_lms' || text === '/lms_logout') {
-        await lms.deleteUserLmsSession(chatId);
-        const logoutNote = isGauharUser
-            ? '🚪 <b>Гаухар, напоминания LMS отключены.</b>\nАвтоматические сигналы по заданиям остановлены. Не забудь сдать лабы! 😅'
-            : '🚪 <b>Сессия Moodle LMS отключена.</b>\nАвтоматические напоминания о дедлайнах заданий остановлены.';
-        return sendMessage(chatId, logoutNote, {
-            reply_markup: getMainKeyboard(chatId)
         });
     }
 
@@ -3236,155 +1888,6 @@ async function handleMessage(msg) {
         clearSession(chatId);
         return sendMessage(chatId, '🗑 <b>Кнопка расписания удалена.</b>\n\nФункционал расписания отключён, ваша клавиатура обновлена.', {
             reply_markup: getMainKeyboard(chatId)
-        });
-    }
-
-    // 1.9.1. /done, /сдал, /сдано (Отметка сданных заданий и квизов)
-    const lowerText = text.toLowerCase();
-    const isDoneCmd = lowerText === '/done' || lowerText === '/сдал' || lowerText === '/сдано' || lowerText === '/completed' || text === '✅ Отметить сданное';
-    const isDoneAllCmd = lowerText === '/done all' || lowerText === '/done все' || lowerText === '/done всё' ||
-        lowerText === '/сдал все' || lowerText === '/сдал всё' ||
-        lowerText === '/сдано все' || lowerText === '/сдано всё' ||
-        lowerText === '/completed all';
-
-    if (isDoneCmd || isDoneAllCmd) {
-        const hasLms = Boolean(await lms.getUserLmsSession(chatId));
-        const hasAitu = Boolean(await aitu.getUserSession(chatId));
-
-        if (!hasLms && !hasAitu) {
-            return sendMessage(chatId, 'ℹ️ У вас пока не подключены ни LMS, ни AITU Learn.\n\nПодключите их:\n• <code>/set_lms ВАША_КУКА_ИЛИ_ССЫЛКА</code> — для домашних заданий LMS\n• <code>/set_cookie ВАШ_SESSION_ID</code> — для квизов Learn\n\nИли напишите <code>/cookie</code> для инструкции.', {
-                reply_markup: getMainKeyboard(chatId)
-            });
-        }
-
-        if (isDoneAllCmd) {
-            if (hasLms && hasAitu) {
-                const buttons = [
-                    [{ text: '📝 Сдать ВСЕ квизы Learn', callback_data: 'mark_all_lrn' }],
-                    [{ text: '📚 Сдать ВСЕ задания LMS', callback_data: 'mark_all_lms' }],
-                    [{ text: '✨ Сдать абсолютно ВСЁ', callback_data: 'mark_all_everything' }]
-                ];
-                return sendMessage(chatId, isGauharUser
-                    ? '🎯 <b>Гаухар, сдаем всё разом!</b> ⚡️\nЧто именно отметить как сданное?'
-                    : '🎯 <b>Отметить всё как сданное:</b>\nВыберите сервис для массовой отметки:', {
-                    reply_markup: { inline_keyboard: buttons }
-                });
-            } else if (hasLms) {
-                const lmsRes = await lms.getUpcomingDeadlinesForUser(chatId);
-                const activeEvents = (lmsRes && lmsRes.activeAcademicEvents)
-                    ? lmsRes.activeAcademicEvents
-                    : (lmsRes?.academicEvents ? lmsRes.academicEvents.filter(e => !e.isCompleted) : []);
-                if (activeEvents.length === 0) {
-                    return sendMessage(chatId, '🎉 У вас нет активных заданий в LMS — все уже сданы!', {
-                        reply_markup: getMainKeyboard(chatId)
-                    });
-                }
-                const ids = activeEvents.map(e => e.id).filter(Boolean);
-                await lms.markAllLmsEventsCompleted(chatId, ids);
-                return sendMessage(chatId, `🎉 Отлично! Все задания Moodle LMS (${ids.length} шт.) отмечены как сданные.\nНапоминания по ним отключены 🔕`, {
-                    reply_markup: {
-                        inline_keyboard: [
-                            [{ text: '📦 Показать сданные LMS', callback_data: 'lms_show_completed' }],
-                            [{ text: '📚 К дедлайнам LMS', callback_data: 'user_lms_refresh' }]
-                        ]
-                    }
-                });
-            } else {
-                const aituRes = await aitu.getUpcomingQuizzesForUser(chatId);
-                const active = (aituRes && aituRes.activeQuizzes)
-                    ? aituRes.activeQuizzes
-                    : (aituRes?.quizzes ? aituRes.quizzes.filter(q => !q.isPast && !q.isCompleted) : []);
-                if (active.length === 0) {
-                    return sendMessage(chatId, '🎉 У вас нет активных квизов в Learn — все уже сданы!', {
-                        reply_markup: getMainKeyboard(chatId)
-                    });
-                }
-                const ids = active.map(q => q.shortId || q.id || q.blockId).filter(Boolean);
-                await aitu.markAllQuizzesCompleted(chatId, ids);
-                return sendMessage(chatId, `🎉 Отлично! Все квизы AITU Learn (${ids.length} шт.) отмечены как сданные.\nНапоминания по ним отключены 🔕`, {
-                    reply_markup: {
-                        inline_keyboard: [
-                            [{ text: '📦 Показать сданные квизы', callback_data: 'learn_show_completed' }],
-                            [{ text: '📝 К квизам Learn', callback_data: 'user_quizzes_refresh' }]
-                        ]
-                    }
-                });
-            }
-        }
-
-        const buttons = [];
-        if (hasLms) {
-            buttons.push([{ text: '📚 Отметить задания Moodle LMS', callback_data: 'lms_mark_menu' }]);
-        }
-        if (hasAitu) {
-            buttons.push([{ text: '📝 Отметить квизы AITU Learn', callback_data: 'learn_mark_menu' }]);
-        }
-
-        const promptText = isGauharUser
-            ? `🎯 <b>Гаухар, отмечаем сданное!</b> 🎓\nВыбери сервис, где ты уже сдала задания, чтобы бот не доставал тебя напоминаниями по ним:`
-            : `🎯 <b>Управление сданными заданиями:</b>\nВыберите сервис, в котором хотите отметить сданные работы, чтобы исключить их из напоминаний:`;
-
-        return sendMessage(chatId, promptText, {
-            reply_markup: { inline_keyboard: buttons }
-        });
-    }
-
-    // 1.7. /test_reminder (Тестирование ежедневного напоминания Cron)
-    if (text === '/test_reminder' || text === '/cron') {
-        if (!isAdmin(chatId)) {
-            return sendMessage(chatId, 'Доступ запрещен.');
-        }
-        await sendMessage(chatId, '⏳ Запускаю тестовую проверку напоминаний по квизам...');
-        const result = await aitu.getUpcomingQuizzes();
-        if (!result.ok) {
-            return sendMessage(chatId, '❌ Ошибка: ' + esc(result.error));
-        }
-        const urgent = result.quizzes.filter(q => !q.isPast && q.diffDays <= 3);
-        if (urgent.length === 0) {
-            return sendMessage(chatId, 'ℹ️ В ближайшие 3 дня срочных дедлайнов нет. Всего активных квизов в семестре: <b>' + result.quizzes.length + '</b>.');
-        }
-        let alertMsg = '🔔 <b>Тестовое напоминание о квизах AITU:</b>\n\n';
-        for (const item of urgent) {
-            const dateObj = new Date(item.dueDate);
-            const astanaTime = new Intl.DateTimeFormat('ru-RU', {
-                timeZone: 'Asia/Almaty',
-                day: 'numeric',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit'
-            }).format(dateObj);
-            alertMsg += '📚 <b>' + esc(item.courseName) + '</b>\n📝 <a href="' + esc(item.link) + '">' + esc(item.title) + '</a>\n⏰ Дедлайн: <b>' + astanaTime + '</b> (осталось ' + item.diffDays + ' дн.)\n\n';
-        }
-        return sendMessage(chatId, alertMsg, { disable_web_page_preview: true });
-    }
-
-    // 1.8. /test_1h (Тестирование экстренного оповещения за 1 час)
-    if (text === '/test_1h' || text === '/urgent') {
-        if (!isAdmin(chatId)) {
-            return sendMessage(chatId, 'Доступ запрещен.');
-        }
-        await sendMessage(chatId, '⏳ Генерирую тестовое оповещение за 1 час до дедлайна...');
-        const result = await aitu.getUpcomingQuizzes();
-        let targetQuiz = null;
-        if (result.ok && result.quizzes && result.quizzes.length > 0) {
-            targetQuiz = result.quizzes.find(q => !q.isPast) || result.quizzes[0];
-        }
-        if (!targetQuiz) {
-            targetQuiz = {
-                courseName: 'Philosophy',
-                title: 'Quiz 2. Epistemological Paradigms',
-                link: 'https://learn.astanait.edu.kz/courses/course-v1:AITU+PHIL01+26-27_C1_Y3/course/',
-                dueDate: new Date(Date.now() + 48 * 60 * 1000).toISOString(),
-                diffMinutes: 48,
-                diffHours: 0.8,
-                diffDays: 0,
-                isCriticalHour: true
-            };
-        }
-        const { text: alertText, replyMarkup } = aitu.formatCriticalHourAlert(targetQuiz);
-        return sendMessage(chatId, alertText, {
-            reply_markup: replyMarkup,
-            disable_notification: false
         });
     }
 
@@ -3425,10 +1928,7 @@ async function handleMessage(msg) {
                         { text: '☕ Поддержать', callback_data: 'wiz_support' }
                     ],
                     [
-                        { text: '🍪 Дедлайны / Куки', callback_data: 'wiz_cookie_guide' },
-                        { text: '💬 Обратная связь', callback_data: 'wiz_feed' }
-                    ],
-                    [
+                        { text: '💬 Обратная связь', callback_data: 'wiz_feed' },
                         { text: '❓ Инструкция', callback_data: 'wiz_help' }
                     ]
                 ]
@@ -3451,12 +1951,10 @@ async function handleMessage(msg) {
         if (isGauharUser) {
             const memoryQuiz = `🧠 <b>Экспресс-тест памяти для Гаухар:</b>\n\n` +
                 `1. Ты выключила утюг? 🤔\n` +
-                `2. Ты закрыла входную дверь? 🔑\n` +
-                `3. Ты сдала все квизы на learn.astanait.edu.kz? 📚\n\n` +
-                `<i>(Спойлер: насчёт третьего пункта мы сильно сомневаемся, бегом проверять по кнопке «📝 Мои квизы AITU»!)</i> ⚡️`;
+                `2. Ты закрыла входную дверь? 🔑`;
             return sendMessage(chatId, memoryQuiz, { reply_markup: getMainKeyboard(chatId) });
         } else {
-            return sendMessage(chatId, `🧠 <b>Проверка памяти:</b>\n\nВаш Chat ID: <code>${chatId}</code>\nСессия AITU: <b>${(await aitu.getUserSession(chatId)) ? 'Подключена ✅' : 'Не подключена ❌'}</b>\n\nВсе системы работают штатно!`, { reply_markup: getMainKeyboard(chatId) });
+            return sendMessage(chatId, `Ваш Chat ID: <code>${chatId}</code>`, { reply_markup: getMainKeyboard(chatId) });
         }
     }
 
@@ -3504,8 +2002,7 @@ async function handleMessage(msg) {
                 sent++;
             } catch (err) {
                 failed++;
-                const errMsg = (err && err.message) ? err.message.toLowerCase() : '';
-                if (errMsg.includes('blocked') || errMsg.includes('deactivated') || errMsg.includes('chat not found')) {
+                if (isChatGoneError(err)) {
                     blocked++;
                     await removeBotUser(user).catch(() => { });
                 }
@@ -3642,11 +2139,8 @@ async function handleMessage(msg) {
         return sendMessage(chatId, res, { reply_markup: getMainKeyboard(chatId) });
     }
 
-    if (/^\/sync_lms(?:\s|$)/i.test(text) || /^\/(?:tracker|stipend)\s+sync/i.test(text)) {
-        const rawArg = text.replace(/^\/sync_lms\s*/i, '').replace(/^\/(?:tracker|stipend)\s+sync\s*/i, '').trim();
-        // Only an explicit MoodleSession works here: /set_lms stores a calendar export URL,
-        // which cannot open the grade report.
-        const targetSession = rawArg;
+    if (gradeSync) {
+        const targetSession = text.slice(gradeSync[0].length).trim();
 
         if (!targetSession) {
             return sendMessage(chatId, `🔄 <b>Автономная синхронизация оценок из Moodle LMS:</b>\n\nДля прямого скачивания журнала оценок нужна сессия <code>MoodleSession</code>:\n\n1. Открой <a href="https://lms.astanait.edu.kz">lms.astanait.edu.kz</a> в браузере.\n2. Скопируй cookie <code>MoodleSession</code>.\n3. Отправь команду:\n<code>/sync_lms ВАША_КУКА</code>\n\n<i>Также ты можешь просто переслать сообщение с оценками из LMS-бота прямо сюда!</i>`, { reply_markup: getMainKeyboard(chatId) });
@@ -3929,8 +2423,6 @@ async function handleMessage(msg) {
         }
         if (secAnalysis.isBotFatherLink) {
             return sendMessage(chatId, `ℹ️ <b>Обратите внимание:</b> ссылки на <b>@BotFather</b> не требуются для работы бота GradeMaster.\n\n` +
-                `• Для квизов AITU Learn: отправьте <code>/cookie</code>\n` +
-                `• Для дедлайнов Moodle LMS: отправьте <code>/set_lms</code>\n` +
                 `• Для списка калькуляторов: нажмите кнопки в меню ниже или <code>/help</code>`, { reply_markup: getMainKeyboard(chatId), disable_web_page_preview: true });
         }
     }
@@ -4017,6 +2509,7 @@ module.exports = async function handler(req, res) {
     }
 
     try {
+        await ensureRetiredKeysRemoved();
         const update = req.body;
         if (update && update.update_id !== undefined) {
             const claim = await claimTelegramUpdate(update);
@@ -4124,27 +2617,16 @@ module.exports.getMainKeyboard = getMainKeyboard;
 module.exports.getFoolproofHelpText = getFoolproofHelpText;
 module.exports.statsEngine = statsEngine;
 module.exports.anonymizeUserId = statsEngine.anonymizeUserId;
-module.exports.getCookieGuideText = getCookieGuideText;
-module.exports.getLmsSessionKeyboard = getLmsSessionKeyboard;
-module.exports.getLearnSessionKeyboard = getLearnSessionKeyboard;
 module.exports.parseNaturalLanguageAcademicQuery = parseNaturalLanguageAcademicQuery;
 module.exports.analyzeMessageSecurity = analyzeMessageSecurity;
 module.exports.extractTargetIdFromReply = extractTargetIdFromReply;
 module.exports.checkRateLimit = checkRateLimit;
 module.exports.recordRateLimit = recordRateLimit;
 module.exports._userRateLimits = userRateLimits;
-module.exports._userCourseListMemory = userCourseListMemory;
-module.exports.extractLmsCalendarOrCookie = extractLmsCalendarOrCookie;
-module.exports.extractLearnSessionId = extractLearnSessionId;
-module.exports.parseAndSanitizeSessionId = parseAndSanitizeSessionId;
-module.exports.executeSetLms = executeSetLms;
-module.exports.executeSetLearnCookie = executeSetLearnCookie;
 module.exports.recordBotUser = recordBotUser;
 module.exports.removeBotUser = removeBotUser;
 module.exports.getAllBotUsers = getAllBotUsers;
 module.exports.activeUsers = activeUsers;
-module.exports.buildLmsMarkMenu = buildLmsMarkMenu;
-module.exports.buildLearnMarkMenu = buildLearnMarkMenu;
 module.exports.formatBroadcastContent = formatBroadcastContent;
 module.exports.sendMessage = sendMessage;
 module.exports.rawSendMessage = rawSendMessage;

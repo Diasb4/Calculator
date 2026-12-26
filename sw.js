@@ -1,7 +1,7 @@
 // Service Worker для GradeMaster PWA
 // Обеспечивает кэширование статических ресурсов и работу в автономном режиме (Offline)
 
-const CACHE_NAME = 'grademaster-v11';
+const CACHE_NAME = 'grademaster-v12';
 
 const STATIC_ASSETS = [
     './',

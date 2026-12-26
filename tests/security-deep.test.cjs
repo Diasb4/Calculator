@@ -11,8 +11,7 @@ const { isPublicAddress, makePublicLookup, readTextLimited } = require('../api/_
 const replay = require('../api/_lib/replay.js');
 const engine = require('../api/stats/engine.js');
 const bot = require('../api/bot/index.js');
-const lms = require('../api/bot/lms.js');
-const aitu = require('../api/bot/aitu.js');
+const grades = require('../api/bot/lms_grades.js');
 const noKv = { REDIS_URL: '', KV_REST_API_URL: '', KV_REST_API_TOKEN: '', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '' };
 
 function env(t, values) {
@@ -58,29 +57,25 @@ test('SSRF protection rejects a local destination before any TCP connection is o
     assert.equal(connections, 0);
 });
 
-test('calendar fetches refuse unrelated portal paths and malformed cookies before network access', async t => {
+test('grade import rejects URLs and malformed cookies before network access', async t => {
     let requests = 0; mockFetch(t, async () => { requests++; throw new Error('Unexpected request'); });
-    const wrongPath = await lms.getUpcomingDeadlines('https://lms.astanait.edu.kz/admin/index.php?fixture=1', true);
-    assert.equal(wrongPath.ok, false);
-    assert.equal((await lms.generatePermanentCalendarUrl('cookie-fixture-123456\r\nX-Injected: value')).ok, false);
+    assert.equal((await grades.fetchMoodleStudentGrades('https://example.com')).ok, false);
+    assert.equal((await grades.fetchMoodleStudentGrades('cookie-fixture-123456\r\nX-Injected: value')).ok, false);
     assert.equal(requests, 0);
 });
 
-test('calendar response size limit cancels the body stream before parsing oversized data', async () => {
+test('grade report response size limit cancels the body stream before parsing oversized data', async () => {
     let cancelled = false;
     const body = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(8)); }, cancel() { cancelled = true; } });
     await assert.rejects(readTextLimited(new Response(body), 4), { code: 'RESPONSE_TOO_LARGE' });
     assert.equal(cancelled, true);
 });
 
-test('IDOR: forged private callbacks cannot read or modify another student session or completion state', async t => {
+test('IDOR: forged private callbacks cannot open another user’s admin panel or calculators', async t => {
     env(t, { ...noKv, NODE_ENV: 'development', VERCEL_ENV: '', TELEGRAM_BOT_TOKEN: '123456:idor-fixture', TELEGRAM_SECRET_TOKEN: 'idor-fixture-secret', ADMIN_CHAT_ID: '810000' });
     const calls = [];
     mockFetch(t, async (url, options) => { assert.equal(new URL(url).hostname, 'api.telegram.org'); calls.push({ method: url.split('/').at(-1), body: JSON.parse(options.body) }); return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) }; });
-    await aitu.saveUserSession('810001', 'student-A-session-fixture');
-    await aitu.saveUserSession('810002', 'student-B-session-fixture');
-    t.after(async () => { await aitu.deleteUserSession('810001'); await aitu.deleteUserSession('810002'); });
-    for (const data of ['user_quizzes_refresh', 'mark_lrn_other-student-item', 'user_logout']) {
+    for (const data of ['adm_panel', 'wiz_total', 'mydu:week']) {
         const res = response();
         await bot({ method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'idor-fixture-secret' }, body: {
             update_id: crypto.randomInt(1000000000), callback_query: { id: 'fixture-callback', from: { id: 810001 }, message: { message_id: 1, chat: { id: 810002, type: 'private' } }, data }
@@ -88,9 +83,7 @@ test('IDOR: forged private callbacks cannot read or modify another student sessi
         assert.equal(res.statusCode, 200);
     }
     assert.ok(calls.every(call => call.method === 'answerCallbackQuery' && /Доступ запрещён/.test(call.body.text)));
-    assert.equal(await aitu.getUserSession('810001'), 'student-A-session-fixture');
-    assert.equal(await aitu.getUserSession('810002'), 'student-B-session-fixture');
-    assert.equal((await aitu.getUserCompletedQuizzes('810002')).size, 0);
+    assert.equal(calls.length, 3);
 });
 
 test('repeated administrative Telegram deliveries execute a broadcast only once and reject changed payloads with the same ID', async t => {
@@ -142,24 +135,6 @@ test('storage errors never read or log raw upstream responses or exception text'
     global.fetch = async () => { throw new Error(sensitive); };
     assert.equal(await engine.kvCommand(['GET', 'gm:fixture']), null);
     assert.equal(await engine.kvPipeline([['GET', 'gm:fixture']]), null);
-    assert.equal(logs.some(line => line.includes(sensitive)), false);
-});
-
-test('authenticated quizzes API reports a generic failure without logging upstream credentials', async t => {
-    env(t, { CRON_SECRET: 'fixture-only-cron-secret' });
-    const aitu = require('../api/bot/aitu.js');
-    const originalFetch = aitu.getUpcomingQuizzes;
-    const originalLog = console.error;
-    const sensitive = 'fixture-upstream-student-cookie';
-    const logs = [];
-    aitu.getUpcomingQuizzes = async () => { throw new Error(sensitive); };
-    console.error = (...args) => logs.push(args.join(' '));
-    t.after(() => { aitu.getUpcomingQuizzes = originalFetch; console.error = originalLog; });
-    const res = response();
-    await require('../api/quizzes.js')({ method: 'GET', headers: { authorization: 'Bearer fixture-only-cron-secret' } }, res);
-    assert.equal(res.statusCode, 500);
-    assert.equal(JSON.stringify(res.body).includes(sensitive), false);
-    assert.ok(logs.length > 0);
     assert.equal(logs.some(line => line.includes(sensitive)), false);
 });
 

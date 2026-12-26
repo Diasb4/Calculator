@@ -32,14 +32,14 @@ function fixture(t) {
 
 test('CI guard permits .env.example and ordinary source files', t => {
     const repo = fixture(t);
-    repo.write('.env.example', 'SESSION_ENC_KEY=\n');
+    repo.write('.env.example', 'BACKUP_ENC_KEY=\n');
     assert.equal(repo.check().code, 0);
 });
 
 test('CI guard rejects tracked credentials and dumps without printing their values', t => {
     const repo = fixture(t);
     const secret = 'fixture-only-value-that-must-not-appear-in-output';
-    repo.write('.env', `SESSION_ENC_KEY=${secret}\n`);
+    repo.write('.env', `BACKUP_ENC_KEY=${secret}\n`);
     repo.write('backup_kv.json', JSON.stringify({ session: secret }));
     const result = repo.check();
     assert.equal(result.code, 1);

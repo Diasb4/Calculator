@@ -2,13 +2,14 @@
 const { safeErrorLabel } = require('./api/_lib/util.js');
 // Standalone HTTP server for GradeMaster (VPS / Docker): serves the public site and
 // the API handlers, and, when enabled, runs the Telegram bot in long-polling mode
-// and the reminder cron in-process.
+// and the statistics cron in-process.
 
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const statsEngine = require('./api/stats/engine.js');
+const { ensureRetiredKeysRemoved } = require('./api/_lib/retired-keys.js');
 const { getBotToken, getAdminChatIds, isProduction } = require('./api/_lib/util.js');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -47,7 +48,6 @@ const API_ROUTES = {
     '/api/cron': path.join(ROOT_DIR, 'api', 'cron.js'),
     '/api/stats': path.join(ROOT_DIR, 'api', 'stats.js'),
     '/api/analytics/events': path.join(ROOT_DIR, 'api', 'analytics', 'events.js'),
-    '/api/quizzes': path.join(ROOT_DIR, 'api', 'quizzes.js'),
     '/api/support': path.join(ROOT_DIR, 'api', 'support.js')
 };
 
@@ -297,9 +297,6 @@ function validateProductionEnv() {
     if (getAdminChatIds().length === 0) {
         return 'ADMIN_CHAT_ID is not set';
     }
-    if (Buffer.from(process.env.SESSION_ENC_KEY || '', 'base64').length !== 32) {
-        return 'SESSION_ENC_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32)';
-    }
     if (!statsEngine.getKvBackend()) {
         return 'no KV backend: set REDIS_URL or KV_REST_API_URL + KV_REST_API_TOKEN';
     }
@@ -335,11 +332,7 @@ if (require.main === module) {
         currentRun = (async () => {
             try {
                 const r = await runCron();
-                if (r.ok === false) {
-                    console.warn(`⏰ Cron: ${r.error}`);
-                } else {
-                    console.log(`⏰ Cron: users=${r.usersChecked ?? 0} critical=${r.criticalSent ?? 0} daily=${r.dailySent ?? 0} evening=${r.eveningSent ?? 0}`);
-                }
+                console.log(`⏰ Cron: admin reports sent=${r.dailySent}`);
             } catch (err) {
                 console.warn('Background cron run error:', safeErrorLabel(err));
             }
@@ -351,10 +344,12 @@ if (require.main === module) {
         }
     }
 
-    server.listen(PORT, HOST, () => {
+    server.listen(PORT, HOST, async () => {
         console.log(`🚀 GradeMaster server is running at http://${HOST}:${PORT}`);
         console.log(`   🩺 Health check: http://${HOST}:${PORT}/health`);
 
+        await ensureRetiredKeysRemoved();
+        if (shuttingDown) return;
         if (bot) {
             bot.startPolling();
         }

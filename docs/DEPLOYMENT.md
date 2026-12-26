@@ -9,7 +9,8 @@
 | `TELEGRAM_BOT_TOKEN` | VPS, Vercel (Feedback) | Токен бота от `@BotFather` |
 | `ADMIN_CHAT_ID` | VPS | ID администраторов через запятую (`/admin`, `/stats`, `/broadcast`) |
 | `TELEGRAM_CHAT_ID` | Vercel | Чат для заявок обратной связи (`api/telegram.js`) |
-| `SESSION_ENC_KEY` | VPS | 32-байтный base64-ключ AES-256-GCM (`openssl rand -base64 32`) |
+| `REDIS_URL`, `REDIS_ACL_FILE` | VPS | Подключение приложения к Redis и путь к файлу ACL |
+| `REDIS_MIGRATION_ENV_FILE` | VPS | Необязательный путь к файлу отдельной роли для очистки Redis |
 | `CRON_SECRET` | VPS, Vercel | Bearer-секрет для `/api/cron` и `GET /api/stats` |
 | `ANALYTICS_BACKEND_URL` | **Только Vercel** | Полный HTTPS URL приёмника VPS (`https://<host>/api/analytics/events`) |
 | `ANALYTICS_BACKEND_TOKEN` | **Только Vercel** | Bearer-токен отправителя релея |
@@ -20,7 +21,7 @@
 
 ## 2. Запуск бота и Redis на VPS (Docker)
 
-`docker-compose.yml` поднимает два контейнера (`bot` и `redis:7.4-alpine` с AOF) без публикации портов наружу.
+Docker Compose запускает бота и Redis с AOF без публикации портов наружу. Одноразовый контейнер `cleanup` выполняет миграцию перед стартом бота. Для нативного Redis нужны настроенный ACL и ключ `__gm_environment` со значением `production`.
 
 ```bash
 git clone https://github.com/Diasb4/Calculator.git /opt/grademaster
@@ -32,6 +33,24 @@ docker compose logs -f bot
 ```
 
 Для приёма веб-аналитики с Vercel опубликуйте порт контейнера на `127.0.0.1` через локальный `docker-compose.override.yml` (например, `127.0.0.1:3010:3000`) и проксируйте его через HTTPS reverse proxy (Nginx / Caddy / Cloudflare Tunnel). Подробнее — в [docs/analytics-relay.md](analytics-relay.md).
+
+### Обновление бота
+
+На VPS выполните из каталога проекта
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+docker compose logs cleanup bot
+```
+
+При запуске обновлённого кода миграция удаляет списки подписчиков, сессии, отметки о сдаче и ключи уведомлений о заданиях Moodle и квизах Learn. Она сохраняет общую аудиторию бота, расписание, статистику, платежную аналитику и ключи защиты от повторных запросов. Старые файлы резервных копий не меняются. Скрипты экспорта и импорта пропускают удалённые ключи.
+
+Для полного обхода нужны права `SCAN`, `DEL`, `EXISTS` и `SET`. Если роль приложения ограничена, Compose берёт `REDIS_URL` и `KV_ENVIRONMENT=production` для одноразового контейнера из `.redis/production/restore.env`. Другой путь задаётся через `REDIS_MIGRATION_ENV_FILE`. Адрес сервера и номер БД должны совпадать с подключением бота. Секреты этой роли остаются в контейнере очистки.
+
+Бот проверяет миграцию при запуске, а в serverless-режиме при первом авторизованном обновлении или вызове крона. При успехе в БД появляется `gm:migrations:remove_deadlines_v1` со значением `1`. Без доступа к `SCAN` бот может очистить только данные известных чатов и подписок. Если в логах есть `Retired key cleanup incomplete`, проверьте доступ и повторите запуск с файлом роли для миграции. После сбоя повторный запуск безопасен.
+
+Для обновлённого бота больше не нужны `SESSION_ENC_KEY`, `AITU_SESSION_ID`, `AITU_LMS_SESSION_ID`, `LMS_ALLOWED_HOST` и лимиты подписчиков. Значения из существующего `.env` удаляйте отдельно.
 
 ## 3. Деплой сайта на Vercel
 

@@ -5,9 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { authorizedWebhook, authorizedCron, signedAdmin } = require('./helpers/http-fixtures.cjs');
+const { authorizedWebhook, signedAdmin } = require('./helpers/http-fixtures.cjs');
 const bot = require('../api/bot/index.js');
-const lms = require('../api/bot/lms.js');
 
 test('Security: analyzeMessageSecurity identifies BotFather, phishing and safe messages', () => {
     // 1. BotFather deep link (the exact case from user inquiry)
@@ -42,34 +41,6 @@ test('Security: analyzeMessageSecurity identifies BotFather, phishing and safe m
     const nullAnalysis = bot.analyzeMessageSecurity(null);
     assert.strictEqual(nullAnalysis.hasLinks, false);
     assert.strictEqual(nullAnalysis.warnings.length, 0);
-});
-
-test('Security: isAllowedLmsUrl prevents SSRF attacks and validates legitimate LMS hosts', () => {
-    // Legitimate LMS URLs
-    assert.strictEqual(lms.isAllowedLmsUrl('https://lms.astanait.edu.kz/calendar/export_execute.php?userid=123&authtoken=abc'), true);
-    assert.strictEqual(lms.isAllowedLmsUrl('webcal://lms.astanait.edu.kz/calendar/export_execute.php?userid=123'), true);
-    assert.strictEqual(lms.isAllowedLmsUrl('http://lms.astanait.edu.kz/my/'), true);
-
-    // SSRF: Cloud metadata endpoint
-    assert.strictEqual(lms.isAllowedLmsUrl('http://169.254.169.254/latest/meta-data/'), false);
-
-    // SSRF: Localhost / Loopback
-    assert.strictEqual(lms.isAllowedLmsUrl('http://localhost:3000/api/bot'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('http://127.0.0.1:8080/'), false);
-
-    // SSRF: Private intranet networks
-    assert.strictEqual(lms.isAllowedLmsUrl('http://10.0.0.1/admin'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('http://192.168.1.1/router'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('http://172.16.0.5/internal'), false);
-
-    // SSRF: Malicious third-party domains mimicking moodle
-    assert.strictEqual(lms.isAllowedLmsUrl('https://evil-hacker.com/calendar/export_execute.php?authtoken=xyz'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('https://lms.astanait.edu.kz.evil.com/export'), false);
-
-    // Invalid / garbage URLs
-    assert.strictEqual(lms.isAllowedLmsUrl('not_a_url'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl(null), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('ftp://lms.astanait.edu.kz/'), false);
 });
 
 test('Security: Bot provides safety alert to admin and guidance to student when BotFather link is sent', async () => {
@@ -130,7 +101,7 @@ test('Security: Bot provides safety alert to admin and guidance to student when 
         const studentMsg = sentApiMessages.find(m => String(m.body.chat_id) === String(studentChatId));
         assert.ok(studentMsg, 'Student must receive a response');
         assert.match(studentMsg.body.text, /ссылки на <b>@BotFather<\/b> не требуются/);
-        assert.match(studentMsg.body.text, /\/cookie/);
+        assert.match(studentMsg.body.text, /\/help/);
         assert.strictEqual(studentMsg.body.disable_web_page_preview, true);
 
     } finally {
@@ -369,101 +340,6 @@ test('Feature: Admin can swipe-reply directly to student notification without ty
         else delete process.env.TELEGRAM_BOT_TOKEN;
         if (origAdmin !== undefined) process.env.ADMIN_CHAT_ID = origAdmin;
         else delete process.env.ADMIN_CHAT_ID;
-    }
-});
-
-test('Security: URL credentials and non-standard ports are rejected by isAllowedLmsUrl', () => {
-    assert.strictEqual(lms.isAllowedLmsUrl('https://admin:secret@lms.astanait.edu.kz/calendar/export.php'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('https://lms.astanait.edu.kz:8443/calendar/export.php'), false);
-    assert.strictEqual(lms.isAllowedLmsUrl('https://lms.astanait.edu.kz:22/calendar/export.php'), false);
-});
-
-test('Security: iCal title and courseName with HTML/XSS injection are safely escaped', () => {
-    const maliciousResult = {
-        ok: true,
-        quizzesCount: 1,
-        activeAcademicEvents: [{
-            id: '123',
-            title: '<script>alert(1)</script> & <b>bold</b>',
-            courseName: 'Hacking <img src=x onerror=alert(2)>',
-            dueDate: new Date(Date.now() + 3600000).toISOString(),
-            diffMinutes: 1440,
-            diffHours: 24,
-            diffDays: 1,
-            link: 'https://lms.astanait.edu.kz/mod/assign/view.php?id=123'
-        }]
-    };
-
-    const formatted = lms.formatLmsDeadlinesMessage(maliciousResult, false, false, 'week');
-    assert.ok(!formatted.includes('<script>'), 'Must not contain raw <script>');
-    assert.ok(formatted.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'Must escape script tags');
-    assert.ok(!formatted.includes('<img'), 'Must not contain raw <img');
-    assert.ok(formatted.includes('&lt;img src=x onerror=alert(2)&gt;'), 'Must escape img tags');
-});
-
-test('Security: getUserLmsSession purges legacy invalid URLs and refuses to return them', async () => {
-    const maliciousChatId = '9999988888';
-    // Directly inject invalid URL to simulate old state before fix
-    await lms.saveUserLmsSession(maliciousChatId, 'https://lms.astanait.edu.kz/calendar/export_execute.php?userid=1&authtoken=valid');
-    assert.ok(await lms.getUserLmsSession(maliciousChatId));
-
-    // Force legacy bad URL into memory
-    const badUrl = 'https://attacker.com/evil.ics';
-    await lms.deleteUserLmsSession(maliciousChatId);
-    // Directly test that saveUserLmsSession rejects it:
-    const saveRes = await lms.saveUserLmsSession(maliciousChatId, badUrl);
-    assert.strictEqual(saveRes, false, 'saveUserLmsSession must reject attacker.com');
-    assert.strictEqual(await lms.getUserLmsSession(maliciousChatId), null, 'getUserLmsSession must be null');
-});
-
-test('Security: /set_lms rejects third-party URLs immediately without falsely claiming connection', async () => {
-    const origToken = process.env.TELEGRAM_BOT_TOKEN;
-    const originalFetch = global.fetch;
-    process.env.TELEGRAM_BOT_TOKEN = 'test_token';
-
-    const sentMessages = [];
-    global.fetch = async (url, opts = {}) => {
-        if (url && url.includes('api.telegram.org')) {
-            const body = JSON.parse(opts.body || '{}');
-            sentMessages.push(body);
-            return { ok: true, json: async () => ({ ok: true, result: { message_id: 123 } }) };
-        }
-        throw new Error('Unexpected network request to: ' + url);
-    };
-
-    try {
-        const studentChatId = 777666555;
-        const mockRes = {
-            statusCode: 200,
-            status(c) { this.statusCode = c; return this; },
-            json(d) { this.body = d; return this; },
-            setHeader() { return this; },
-            end() { return this; }
-        };
-
-        await authorizedWebhook(bot, {
-            method: 'POST',
-            body: {
-                message: {
-                    message_id: 101,
-                    chat: { id: studentChatId },
-                    from: { id: studentChatId, username: 'victim' },
-                    text: '/set_lms https://attacker.com/group_calendar.ics'
-                }
-            }
-        }, mockRes);
-
-        // Must reject with error message
-        const reply = sentMessages.find(m => m.chat_id === studentChatId);
-        assert.ok(reply, 'Bot must reply to the student');
-        assert.match(reply.text, /Недопустимая ссылка на календарь/);
-        // Must NOT falsely claim to connect to lms.astanait.edu.kz
-        assert.ok(!sentMessages.some(m => m.text && m.text.includes('Проверяю подключение к lms.astanait.edu.kz')),
-            'Bot must NEVER send "Проверяю подключение к lms.astanait.edu.kz" for malicious URLs');
-    } finally {
-        global.fetch = originalFetch;
-        if (origToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = origToken;
-        else delete process.env.TELEGRAM_BOT_TOKEN;
     }
 });
 

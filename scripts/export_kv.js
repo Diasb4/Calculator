@@ -7,12 +7,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const statsEngine = require('../api/stats/engine.js');
-const { isSealed } = require('../api/_lib/util.js');
+const { MIGRATION_KEY, isRetiredKey } = require('../api/_lib/retired-keys.js');
+const { scanKeyBatches } = require('../api/_lib/kv-scan.js');
 
 const BATCH_SIZE = 100;
 const SCAN_COUNT = 200;
 const TIMEOUT_MS = 15000;
-const SECRET_KEY_PATTERN = /^gm:user:[^:]+:(session|lms_session|du_session)$/;
+const SECRET_KEY_PATTERN = /^gm:user:[^:]+:du_session$/;
 
 // RESP2/REST and RESP3 encode collections differently. Persist one JSON shape.
 function normalizeValue(type, value) {
@@ -50,36 +51,19 @@ function readCommandFor(key, type) {
 }
 
 function shouldSkipKey(key) {
-    return typeof key !== 'string' || !key.startsWith('gm:') || key.startsWith('gm:tmp:');
+    return typeof key !== 'string' || !key.startsWith('gm:') || key.startsWith('gm:tmp:') ||
+        key === MIGRATION_KEY || isRetiredKey(key);
 }
 
 async function scanAllKeys(kv = statsEngine, { match = 'gm:*', count = SCAN_COUNT, timeoutMs = TIMEOUT_MS } = {}) {
     const keys = new Set();
-    let cursor = '0';
-
-    do {
-        const res = await kv.kvCommand(['SCAN', cursor, 'MATCH', match, 'COUNT', String(count)], timeoutMs);
-        if (!res) {
-            throw new Error('SCAN не выполнился: KV недоступен');
-        }
-        let nextCursor;
-        let batch;
-        if (Array.isArray(res)) {
-            nextCursor = String(res[0]);
-            batch = Array.isArray(res[1]) ? res[1] : [];
-        } else if (typeof res === 'object' && res.cursor !== undefined) {
-            nextCursor = String(res.cursor);
-            batch = Array.isArray(res.keys) ? res.keys : [];
-        } else {
-            throw new Error('Некорректный ответ SCAN от KV');
-        }
+    for await (const batch of scanKeyBatches(kv, { match, count, timeoutMs })) {
         for (const key of batch) {
             if (!shouldSkipKey(key)) {
                 keys.add(key);
             }
         }
-        cursor = nextCursor;
-    } while (cursor !== '0');
+    }
 
     return Array.from(keys).sort();
 }
@@ -137,7 +121,7 @@ async function exportKv(outputFile = null, options = {}) {
                     return;
                 }
                 if (SECRET_KEY_PATTERN.test(entry.key) && typeof value === 'string') {
-                    if (isSealed(value)) sealedSessionCount++;
+                    if (value.startsWith('enc:v1:')) sealedSessionCount++;
                     else plaintextSessionCount++;
                 }
                 records.push({
@@ -178,7 +162,7 @@ async function exportKv(outputFile = null, options = {}) {
         if (!silent) {
             console.log(`\n💾 Выгружено ключей: ${records.length} (пропущено истёкших: ${skippedExpired}, неподдерживаемых: ${skippedUnsupported}) → ${outputFile}`);
             console.log(`🔐 Сессий в дампе: зашифрованных=${sealedSessionCount}, открытых=${plaintextSessionCount}`);
-            console.error('⚠️ dump contains student credentials — never commit it');
+            console.error('⚠️ Дамп может содержать конфиденциальные данные. Не добавляйте его в Git.');
         }
     }
 

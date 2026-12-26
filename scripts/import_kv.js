@@ -3,16 +3,12 @@
 // или Upstash / Vercel KV REST (KV_REST_API_URL + KV_REST_API_TOKEN).
 //
 //   node --env-file=.env scripts/import_kv.js <файл_дампа.json> [--no-verify]
-//
-// Сессии студентов (gm:user:<id>:session, gm:user:<id>:lms_session) шифруются
-// при записи, если задан SESSION_ENC_KEY (в production SESSION_ENC_KEY обязателен).
 
 const fs = require('node:fs');
 const statsEngine = require('../api/stats/engine.js');
-const { sealSecret, openSecret, isSealed, hasEncryptionKey, isProduction } = require('../api/_lib/util.js');
+const { MIGRATION_KEY, isRetiredKey } = require('../api/_lib/retired-keys.js');
 const { normalizeValue } = require('./export_kv.js');
 
-const SECRET_KEY_PATTERN = /^gm:user:[^:]+:(session|lms_session)$/;
 const SUPPORTED_TYPES = new Set(['string', 'set', 'list', 'hash', 'zset']);
 const BATCH_SIZE = 50;
 const PIPELINE_TIMEOUT_MS = 15000;
@@ -41,7 +37,7 @@ function validateDump(dump) {
 }
 
 function isRecordSkippable(record) {
-    if (!record || !record.key) return true;
+    if (!record?.key || record.key === MIGRATION_KEY || isRetiredKey(record.key)) return true;
     if (record.type === 'none' || Number(record.ttl) === -2 || Number(record.ttl) === 0) return true;
     if (!SUPPORTED_TYPES.has(record.type)) return true;
     if (record.value === null || record.value === undefined) return true;
@@ -55,16 +51,14 @@ function isRecordSkippable(record) {
     return false;
 }
 
-function buildCommands({ key, type, ttl, value }, sealSecrets) {
-    if (!key || type === 'none' || Number(ttl) === -2 || Number(ttl) === 0 || value === null || value === undefined) return [];
+function buildCommands(record) {
+    if (isRecordSkippable(record)) return [];
+    const { key, type, ttl, value } = record;
     const numericTtl = Number(ttl);
     const expire = Number.isFinite(numericTtl) && numericTtl > 0 ? [['EXPIRE', key, Math.ceil(numericTtl)]] : [];
 
     if (type === 'string') {
-        let str = toArg(value);
-        if (sealSecrets && SECRET_KEY_PATTERN.test(key) && !isSealed(str)) {
-            str = sealSecret(str);
-        }
+        const str = toArg(value);
         return [numericTtl > 0 ? ['SET', key, str, 'EX', Math.ceil(numericTtl)] : ['SET', key, str]];
     }
     if (type === 'set' && Array.isArray(value) && value.length > 0) {
@@ -122,7 +116,6 @@ function readCommandForVerify(key, type) {
 
 async function verifyRestoredData(records, options = {}) {
     const kv = options.kv || statsEngine;
-    const sealSecrets = options.sealSecrets !== undefined ? Boolean(options.sealSecrets) : hasEncryptionKey();
     const timeoutMs = options.timeoutMs || PIPELINE_TIMEOUT_MS;
 
     const expected = records.filter(r => !isRecordSkippable(r));
@@ -166,18 +159,7 @@ async function verifyRestoredData(records, options = {}) {
                     mismatches.push({ key: rec.key, reason: 'missing string value' });
                     return;
                 }
-                if (SECRET_KEY_PATTERN.test(rec.key) && sealSecrets) {
-                    if (!isSealed(actualVal)) {
-                        mismatches.push({ key: rec.key, reason: 'secret key was not sealed' });
-                        return;
-                    }
-                    const expectedPlain = isSealed(expectedStr) ? openSecret(expectedStr) : expectedStr;
-                    const actualPlain = openSecret(actualVal);
-                    if (expectedPlain !== null && actualPlain !== expectedPlain) {
-                        mismatches.push({ key: rec.key, reason: 'sealed secret round-trip mismatch' });
-                        return;
-                    }
-                } else if (actualVal !== expectedStr) {
+                if (actualVal !== expectedStr) {
                     mismatches.push({ key: rec.key, reason: 'string value mismatch' });
                     return;
                 }
@@ -236,10 +218,6 @@ async function importKv(inputFileOrDump, options = {}) {
         throw new Error('KV не настроен: задайте REDIS_URL или KV_REST_API_URL + KV_REST_API_TOKEN');
     }
 
-    if (isProduction() && !hasEncryptionKey() && !options.allowUnencryptedInProd) {
-        throw new Error('SESSION_ENC_KEY is required in production before importing KV dumps');
-    }
-
     let dump = inputFileOrDump;
     if (typeof inputFileOrDump === 'string') {
         try { dump = JSON.parse(fs.readFileSync(inputFileOrDump, 'utf8')); }
@@ -247,16 +225,18 @@ async function importKv(inputFileOrDump, options = {}) {
     }
     const savedAt = Date.parse(dump?.dumpedAt);
     if (Number.isFinite(savedAt) && savedAt > Date.now() + 300000) throw new Error('Backup timestamp is in the future');
-    if (!Number.isFinite(savedAt) && validateDump(dump).some(record => record.ttl > 0)) throw new Error('Expiring backup records require a valid dumpedAt timestamp');
+    const validated = validateDump(dump);
+    if (!Number.isFinite(savedAt) && validated.some(record => record.ttl > 0 && !isRecordSkippable(record))) {
+        throw new Error('Expiring backup records require a valid dumpedAt timestamp');
+    }
     const elapsed = Number.isFinite(savedAt) ? Math.max(0, Math.floor((Date.now() - savedAt) / 1000)) : 0;
-    const records = validateDump(dump).map(record => {
+    const records = validated.map(record => {
         if (!record.key.startsWith('gm:')) throw new Error('Backup contains keys outside the application namespace');
         return record.ttl > 0 ? { ...record, ttl: record.ttl > elapsed ? record.ttl - elapsed : -2 } : record;
     });
-    const sealSecrets = options.sealSecrets !== undefined ? Boolean(options.sealSecrets) : hasEncryptionKey();
 
     if (!silent) {
-        console.log(`📦 Записей: ${records.length} → ${backend}${sealSecrets ? ' (сессии шифруются)' : ''}`);
+        console.log(`📦 Записей: ${records.length} → ${backend}`);
     }
 
     let imported = 0;
@@ -268,11 +248,7 @@ async function importKv(inputFileOrDump, options = {}) {
         const commands = [];
         const owners = [];
         slice.forEach((record, idx) => {
-            if (isRecordSkippable(record)) {
-                skipped++;
-                return;
-            }
-            const built = buildCommands(record, sealSecrets);
+            const built = buildCommands(record);
             if (built.length === 0) {
                 skipped++;
                 return;
@@ -302,7 +278,7 @@ async function importKv(inputFileOrDump, options = {}) {
 
     let verification = null;
     if (verify) {
-        verification = await verifyRestoredData(records, { kv, sealSecrets, timeoutMs });
+        verification = await verifyRestoredData(records, { kv, timeoutMs });
         if (!verification.ok) {
             errors += verification.mismatches.length;
         }
@@ -356,7 +332,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-    SECRET_KEY_PATTERN,
     validateDump,
     isRecordSkippable,
     buildCommands,

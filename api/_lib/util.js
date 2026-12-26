@@ -82,71 +82,6 @@ class BoundedSet extends Set {
     }
 }
 
-// Session secrets at rest: AES-256-GCM, `enc:v1:<iv>:<tag>:<ciphertext>` (base64url).
-const SEALED_PREFIX = 'enc:v1:';
-const GCM_TAG_BYTES = 16;
-
-function getRawEncryptionKey() {
-    return (process.env.SESSION_ENC_KEY || '').trim();
-}
-
-function hasEncryptionKey() {
-    return Boolean(getRawEncryptionKey());
-}
-
-function getEncryptionKey() {
-    const raw = getRawEncryptionKey();
-    if (!raw) return null;
-    const key = Buffer.from(raw, 'base64');
-    if (key.length !== 32) {
-        throw new Error('SESSION_ENC_KEY must be 32 bytes base64');
-    }
-    return key;
-}
-
-function isSealed(value) {
-    return typeof value === 'string' && value.startsWith(SEALED_PREFIX);
-}
-
-function hashCacheKey(secret) {
-    return crypto.createHash('sha256').update(String(secret ?? '')).digest('hex');
-}
-
-/** Encrypts `plain` when SESSION_ENC_KEY is set; fails closed in production when missing. */
-function sealSecret(plain) {
-    const key = getEncryptionKey();
-    if (!key) {
-        if (isProduction()) {
-            throw new Error('SESSION_ENC_KEY is required in production');
-        }
-        return plain;
-    }
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES });
-    const ciphertext = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return `${SEALED_PREFIX}${iv.toString('base64url')}:${tag.toString('base64url')}:${ciphertext.toString('base64url')}`;
-}
-
-/**
- * Decrypts a sealed value. Legacy plaintext passes through unchanged; a sealed
- * value that cannot be authenticated (wrong or missing key, tampering) gives null.
- */
-function openSecret(stored) {
-    if (!isSealed(stored)) return stored;
-    try {
-        const key = getEncryptionKey();
-        if (!key) throw new Error('SESSION_ENC_KEY is not set');
-        const [iv, tag, ciphertext] = stored.slice(SEALED_PREFIX.length).split(':');
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'), { authTagLength: GCM_TAG_BYTES });
-        decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-        return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8');
-    } catch {
-        console.warn('openSecret: failed to decrypt stored secret');
-        return null;
-    }
-}
-
 module.exports = {
     safeErrorLabel,
     safeCompare,
@@ -157,10 +92,5 @@ module.exports = {
     isProduction,
     esc,
     BoundedMap,
-    BoundedSet,
-    sealSecret,
-    openSecret,
-    isSealed,
-    hasEncryptionKey,
-    hashCacheKey
+    BoundedSet
 };

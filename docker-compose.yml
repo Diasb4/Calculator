@@ -17,6 +17,24 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+  cleanup:
+    build: .
+    command: ["node", "api/_lib/retired-keys.js"]
+    networks: [storage]
+    env_file:
+      - path: ${REDIS_MIGRATION_ENV_FILE:-./.redis/production/restore.env}
+        required: false
+    environment:
+      APP_REDIS_URL: ${REDIS_URL:-redis://application_production@redis:6379/0}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
   bot:
     build: .
     networks: [default, storage]
@@ -37,6 +55,9 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      cleanup:
+        condition: service_completed_successfully
+        required: false
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 128

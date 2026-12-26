@@ -7,7 +7,7 @@
 
 > **Free forever. Supported by community.**
 
-**GradeMaster** — бесплатная академическая экосистема для студентов **Astana IT University (AITU)**: быстрый веб-калькулятор (PWA) и Telegram-бот [@aitugrademaster_bot](https://t.me/aitugrademaster_bot) с контролем дедлайнов Moodle LMS и AITU Learn.
+**GradeMaster** помогает студентам **Astana IT University (AITU)** считать оценки, GPA и пропуски на сайте и в Telegram-боте [@aitugrademaster_bot](https://t.me/aitugrademaster_bot).
 
 <!-- Сюда можно добавить баннер с Грейди и актуальные скриншоты интерфейса -->
 
@@ -30,7 +30,7 @@
 | 7 | **Конвертер оценок** | Мгновенный перевод `% ↔ буква ↔ ECTS ↔ 4.00 GPA` | ✅ | `/convert` |
 | 8 | **Предметные шаблоны** | Расчёт итогового балла по произвольным весам (лабы, квизы, экзамены) | ✅ | `/templates` |
 
-Плюс в Telegram-боте работают **напоминания о дедлайнах Moodle LMS** (`/lms`), **квизах AITU Learn** (`/quizzes`) и экстренные алерты за 1 час до закрытия сдачи.
+В трекер стипендии можно вставить текст с оценками из Moodle. В личном чате с ботом также доступен разовый импорт журнала через `/sync_lms`.
 
 ---
 
@@ -62,9 +62,9 @@ npm test        # Все автотесты Node.js (node:test + LinkeDOM)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — архитектура сайта (Vercel), бота (VPS Docker), Redis и релея аналитики
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — развёртывание Docker, Vercel, Redis, переменных окружения и CI/CD
 - [docs/ACADEMIC_RULES.md](docs/ACADEMIC_RULES.md) — академические формулы, пороги и шкала оценивания AITU
-- [docs/BOT_COMMANDS.md](docs/BOT_COMMANDS.md) — команды Telegram-бота, NLP-ввод и интеграции LMS / Learn
+- [docs/BOT_COMMANDS.md](docs/BOT_COMMANDS.md) — команды Telegram-бота, быстрый ввод и импорт оценок
 - [docs/TESTING.md](docs/TESTING.md) — тестирование, проверки безопасности и контроль качества
-- [docs/PRIVACY.md](docs/PRIVACY.md) — приватность, шифрование сессий и анонимная телеметрия
+- [docs/PRIVACY.md](docs/PRIVACY.md) — приватность, импорт оценок и телеметрия
 - [docs/LOCALIZATION.md](docs/LOCALIZATION.md) — переводы интерфейса (`RU` / `KK` / `EN`)
 - [docs/analytics-relay.md](docs/analytics-relay.md) — контракт релея аналитики Vercel → VPS
 - [docs/roadmap.md](docs/roadmap.md) — дорожная карта развития (Comeback Roadmap)

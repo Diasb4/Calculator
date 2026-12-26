@@ -1,6 +1,7 @@
 // api/bot/lms_grades.js
 const { safeErrorLabel } = require('../_lib/util.js');
 const { fetchLms, lmsRequestError } = require('./lms-network.js');
+const { publicDispatcher, readTextLimited } = require('../_lib/public-network.js');
 // Модуль прямого парсинга журнала оценок Moodle LMS (lms.astanait.edu.kz)
 // Извлекает актуальные баллы Register Midterm, Register Endterm и Register Final по всем курсам студента.
 
@@ -189,6 +190,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
     try {
         // 1. Запрашиваем обзор оценок всех курсов
         const overviewRes = await fetchLms(`${LMS_BASE_URL}/grade/report/overview/index.php`, {
+            dispatcher: publicDispatcher,
             headers: {
                 'Cookie': cookieHeader,
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
@@ -209,7 +211,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
 
         if (!overviewRes.ok) return { ok: false, error: `LMS ответил с кодом HTTP ${overviewRes.status}.` };
 
-        const overviewHtml = await overviewRes.text();
+        const overviewHtml = await readTextLimited(overviewRes);
         if (overviewHtml.includes('name="logintoken"') || overviewHtml.includes('login-form')) {
             return {
                 ok: false,
@@ -238,6 +240,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
             try {
                 const reportUrl = `${LMS_BASE_URL}/grade/report/user/index.php?id=${encodeURIComponent(course.id)}`;
                 const userRes = await fetchLms(reportUrl, {
+                    dispatcher: publicDispatcher,
                     headers: {
                         'Cookie': cookieHeader,
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GradeMasterBot/2.0'
@@ -246,7 +249,7 @@ async function fetchMoodleStudentGrades(moodleSession) {
                 }, 15000);
                 // A redirect here means the session was dropped mid-sync (login page)
                 if (!userRes.ok) return null;
-                const userHtml = await userRes.text();
+                const userHtml = await readTextLimited(userRes);
                 return parseCourseUserGrades(userHtml, course.name);
             } catch (err) {
                 if (lmsRequestError(err)) throw err;
